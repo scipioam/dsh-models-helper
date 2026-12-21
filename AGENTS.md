@@ -226,8 +226,20 @@ pnpm run check        # 以上三步顺序执行；提交前运行
 - 新增文案同时加 zh 和 en；不要硬编码界面字符串。
 - 不在组件外操作 DOM，不向 `document.body` 追加节点；弹层需要时使用宿主 slot。
 
-## 10. 查找 DSH 事实
+## 10. 查找 DSH 事实（含其他 Harness）
 
-- 以**运行中的 DSH 安装**为准，不凭记忆。在 DSH 会话里加载 `dsh-doc` skill，它会说明如何定位安装目录、用户文档和各包源码。
-- 安装目录下 `docs/user/` 是用户文档；`node_modules/@deepseek-ai/<包>/README.md` 与 `src/` 是各包的约定。常用：`dsh-llm-pi-ai`（配置 schema、目录合并、compat 门控）、`dsh-client-ui-settings-models`（模型页及其 slot 契约）、`dsh-settings`（describe/mutate 语义）、`dsh-client-connection`（RPC 与精确路由）。
-- 有 Cordis inspect 工具时，先用 `Service.listService`、`Event.listEvents`、`Slots.listSubTree`、`Theme.listTokens` 核实接口。
+**先确定目标版本，不要求开发机安装 DSH。** M4–M7 当前参考目标是 DSH Web `0.3.0-rc.4`，不是 §5 的 M3 旧版本。用户指定其他目标时以指定版本为准。开发机的 CLI 不一定是目标机器正在运行的版本；如有差异，记录两者，不自行改目标或升级宿主。
+
+1. **在目标 DSH 内**：加载 `dsh-doc`。有 `cordis_inspect` 时先查 `Runtime.getVersion`，再按需核实 `Service.listService`、`Event.listEvents`、`Config.listConfigs`、`Slots.listSubTree`、`Theme.listTokens`。真实挂载和占用以该运行环境为准。
+2. **其他 Harness，可读同版本安装**：直接读安装包中的文档，无需注册 Skill。下方命令只定位 **npm 全局安装候选**，先确认第一行列出的包和版本匹配；第二行输出 CLI 包目录和技能入口路径。适用于 Bash 和 PowerShell，非全局安装、路径无权访问或解析失败就用第 3 条。
+
+   ```sh
+   npm ls -g '@deepseek-ai/dsh' --depth=0
+   node -e "const p=require('node:path'),d=p.join(process.argv[1],'@deepseek-ai','dsh'); console.log(d); const m=require.resolve('@deepseek-ai/dsh-agent-preset/package.json',{paths:[d]}); console.log(p.join(p.dirname(m),'skills','dsh-doc','SKILL.md'))" "$(npm root -g)"
+   ```
+
+3. **只有仓库与网络**：查 [DSH 对应版本源码](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.3.0-rc.4) → [dsh-doc 入口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/preset/agent-preset/skills/dsh-doc/SKILL.md) → 任务对应的 `references/`。按 `packages/README.md` 找所属包，再核对包名、README 和 `src/`。也可查[同版本 npm 发布信息](https://registry.npmjs.org/@deepseek-ai%2Fdsh/0.3.0-rc.4)及相关包。换目标时同步替换标签和包版本并验证可用；不能拿 `master`、`latest` 或搜索摘要代替。
+
+查配置与协议看 `dsh-settings`、`dsh-llm-pi-ai`；查界面看 `dsh-client-ui-settings-models`、`dsh-client-ui-conversation`、`dsh-client-connection`；查投影与结算看 `dsh-session-projection`、`dsh-token-meter`。安装包的 `docs/user/` 是用户文档，具体服务以对应包源码为准。只需查本次相关部分，不复制上游文档进仓库，不把 DSH 加入项目依赖。
+
+没有 DSH 工具不妨碍独立开发、测试和构建。不能确认的宿主行为按[共通规约](docs/v2/implementation/README.md)交回实机验证，不模拟工具调用或把查阅源码当成已联调。
