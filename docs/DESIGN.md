@@ -1,5 +1,7 @@
 # dsh-models-helper 设计文档
 
+> 本文是 M0–M3 的实现基线。后续设计按阶段拆在 [M4–M7 总览](v2/README.md)，其中自动更新、账户目录、增强选择器与请求级等价费用尚未上线。
+
 > 目标 DSH 版本：0.2.2-rc.2（pi-ai 1.5.2）· 阶段与进度见 [ROADMAP.md](../ROADMAP.md)，技术综述见 [AGENTS.md](../AGENTS.md)
 
 **基本约定**：npm 包名 `dsh-models-helper`；显示名「模型助手」/ *Models helper*；TypeScript + esbuild，源码与构建产物一同入库（安装时无需构建脚本）；单元测试用 vitest；提供中英文文案。

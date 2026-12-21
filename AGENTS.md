@@ -1,19 +1,19 @@
 # AGENTS.md — dsh-models-helper 技术综述
 
-面向编码智能体和新加入的开发者：读完本文就能定位代码、理解它与 DeepSeek Harness（DSH）的接合方式，并开始开发。产品层面的介绍见 [README.md](README.md)，设计细节见 [docs/DESIGN.md](docs/DESIGN.md)，阶段与进度见 [ROADMAP.md](ROADMAP.md)。
+面向编码智能体和新加入的开发者。产品介绍见 [README.md](README.md)，进度见 [ROADMAP.md](ROADMAP.md)。**新版从 [M4–M7 索引](docs/v2/README.md) 进入，一次只做用户指派的一个里程碑。**
 
 > 如果仓库根目录有 `LOCAL.md`，那是当前机器的本地说明（不入库），记录了本机路径、资源限制和环境特殊情况，请一并阅读。
 
-## 1. 一句话
+## 1. 当前实现基线（M3）
 
 一个 DSH **bundle**，包含 Host 插件和 Web Client 插件：从 models.dev / OpenRouter 拉取模型元数据，结合 DSH 自带的 pi-ai 模型目录（作为 compat 与推理档位的模板），生成或更新 `llm-pi-ai` 中的自定义供应商配置；并依据会话用量估算花费。当前处于 **M3.0–M3.4 已完成（2026-11-18）**：M1 的克隆/绑定/检查更新/字段锁/默认模型切换、M2 的本地价格表与每轮/会话花费、M3 的三个智能体工具（状态/检查/审批后应用）、界面与本地化打磨、图标与详情页都已实现；M3.5 发布按用户要求暂缓。M0 探针与 `probe-results/` 已清理。
 
 ## 2. 必读顺序
 
-1. [docs/DESIGN.md](docs/DESIGN.md) §1–§5：问题根因、核心概念（来源 / 模板 / 协议组 / 绑定 / 快照）、字段合并规则、差异分类。
-2. [docs/DESIGN.md](docs/DESIGN.md) §11：M0 验证结论，列出所有已确认可用的 DSH 接口和实测到的坑。
-3. [ROADMAP.md](ROADMAP.md)：当前阶段的任务清单与验收标准。
-4. 本文 §5：DSH 集成点速查。
+1. 先读 [ROADMAP.md](ROADMAP.md) 的当前状态。原型已于 2026-12-21 确认，无需重新征求设计意见；这不等于任何正式功能已验收。
+2. 新版按 M4 → M5 → M6 → M7 串行派发。读[总览](docs/v2/README.md)、[共通规约](docs/v2/implementation/README.md)和本里程碑的**设计 + 实施计划**。子编号是该会话内的步骤，不是要求另开会话的任务。交付后停下等独立审核。
+3. 对照当前源码和测试。本文 §4–§6 与[旧版设计](docs/DESIGN.md)说明 M3 基线，旧行为不自动成为新版要求。新旧差异以本阶段设计和下列规约为准；未涉及的既有功能不得顺手移除。
+4. 涉及 DSH 的具体行为按 §10 核对当前安装。旧版记录、离线原型和本机笔记均不能代替运行验证。
 
 ## 3. 技术栈与硬性约定
 
@@ -27,11 +27,11 @@
 | 样式只用 `--dsw-alias-*` 主题 token，类名统一 `dmh-` 前缀，以 `<style>` 元素渲染在组件内 | 跟随宿主主题与明暗模式，卸载即清理 |
 | 文案全部走 Client locale 服务，命名空间 `dsh-models-helper`；`src/client/locales.ts` 中 `zh` 是键集合的真源，`en` 必须同键 | 中英文界面 |
 | 插件配置字段一律 `.volatile()` | 才能通过 `settings.mutate` 在线修改且不重启插件 |
-| **网络只在显式动作发生**：克隆、检查更新（含全部检查更新）、页脚刷新；页面渲染、价格表与花费估算只读本地数据 | 用户明确要求：价格不在渲染路径联网；检查更新每次都必须发请求，失败才回退缓存 |
+| **外部请求必须有授权**：显式同步/查询，或 M4 起用户主动开启且符合策略的 Host 定时同步。首次和升级默认关闭；账户目录与官方用量分开授权，额度只手动查 | 渲染、选模、体检、估价不访问外部来源。手动检查每次发条件请求；自动关闭不禁用手动操作。禁止主动模型测试 |
 | **价格不写入 llm-pi-ai**：来源价快照存数据目录、手动覆盖存插件配置；金额不持久化，渲染时按本地价格表计算 | 保持 llm-pi-ai 配置干净；改价或同步后估算即时重算 |
 | 构建和测试保持单进程：vitest 单 fork、无 watch，tsc 不与其他重任务并行 | 项目需要能在低配机器上开发 |
 
-## 4. 目录结构
+## 4. 目录结构（M3 基线及新版文档）
 
 ```
 README.md               产品说明：是什么、怎么装、怎么用
@@ -90,7 +90,10 @@ src/client/
 test/                   vitest 单元测试：merge/diff/sources/normalize/cache/apply/actions/
                         prices/usage/cost/cost-view/selection/diff-selection/tools/
                         tool-summary/locales，host-fixture.ts 提供内存版 HostContext
-docs/DESIGN.md          设计文档
+docs/DESIGN.md          M0–M3 历史设计
+docs/v2/                总览与 M4–M7 设计，每阶段一份
+docs/v2/implementation/ 共通规约与 M4–M7 实施计划，每阶段一份
+prototype/              已确认的离线交互示例，不是 Client 入口或数据源
 docs/DETAIL.md         插件详情页（英文，单图）
 docs/DETAIL.zh.md      插件详情页（中文，单图）
 docs/preview.svg       详情页配图（640×300，无文字）
@@ -161,7 +164,7 @@ docs/preview.svg       详情页配图（640×300，无文字）
 
 `@earendil-works/pi-ai` 是 `@deepseek-ai/dsh-llm-pi-ai` 的私有依赖，不能按名字 import。加载链：`configEditor.entries()` 中 name 为 `@deepseek-ai/dsh-llm-pi-ai` 的行 → `entry.parent.tree.ctx.baseUrl` → `pluginPackages.packageOf()` 得到 llm-pi-ai 目录 → 以该目录为起点再定位 pi-ai（失败时沿 `node_modules` 向上查找）→ 读 pi-ai 的 `exports["./providers/*"].import`，把 `*` 换成 `all` 后动态 import → `getBuiltinModels(providerId)`。加载失败不缓存，下次调用会重试。
 
-## 6. 必须知道的坑
+## 6. 旧版实现注意事项与新版迁移边界
 
 1. **`describe().value` 含 schema 物化的默认值**（`modelOverrides: {}`、`compat.chatTemplateKwargs: {}`、`defaultContextWindow` 等）。做差异和快照时要读 `describe().user` 并对默认值做归一化，否则所有字段都会被误判为手改。
 2. **`settings.mutate` 只接受 volatile 字段路径**，并以 `revision` 做乐观锁；过期会抛出 `changed since it was read`。应对方式是重新 describe 并重算差异，不要盲目重试。
@@ -173,18 +176,18 @@ docs/preview.svg       详情页配图（640×300，无文字）
 8. **models.dev 的 api.json 约 6 MB**：只缓存原文到磁盘，每次解析后只保留需要的供应商，不要把整个对象常驻内存。
 9. **精确 Fetch 路由路径必须以 `/api/` 开头**；endpoint 的每一段只能包含 `[A-Za-z0-9_$.-]`。
 10. **Host 代码更新不会自动生效**：`link:` 安装下文件变化要等下一次 profile 重组。需要在插件管理里把本插件包停用再启用（或执行任一会触发重组的插件管理操作）；Client 端刷新页面即可。
-11. **价格只在显式同步时从网上取**：克隆/检查更新写入价格快照，界面与花费估算只读本地（覆盖 → 快照 → 模板 `cost`）；页脚「刷新」只更新元数据缓存，不改价格快照。
+11. **价格来源**：M3 为显式克隆/检查刷新价格快照（覆盖 → 快照 → 模板 `cost`）。M4 可按已授权策略刷新；M5 供应商页只展示该渠道报价，无报价显示 `—`；M7 以确切原厂版本的参考价计算等价费用。三者不能共用旧版回退链。
 12. **检查更新每次都强制联网**（条件请求，304 也算成功），失败才回退缓存并标注数据获取时间与失败原因；不能因缓存未过期而跳过请求；无缓存时只报错、不生成差异。
-13. **快照只记录实际写入路由的模型**。快照里有、路由里没有 = 用户手动删除，差异计算要隐藏而不是当“新增”重新提议；没有快照但路由已有的模型（首次绑定或模型页手动新增）要按字段判断：未设置字段可补全，已设置值按冲突处理。
-14. **`autoIncludeNew` 只影响检查更新中新模型的分类**（新增默认勾选 vs 候选默认不勾选），不影响克隆时勾选的模型；克隆后可在卡片上切换。
+13. **快照不等于目录**。M3 通过路由快照判断手动删除；整表重建可能丢失删除证据或吸收手改。M4 分开维护已见 ID、删除记录与字段归属，只更新实际成功写入的字段。无归属的既有值不当作可覆盖值。
+14. **`autoIncludeNew` 是 M3 的勾选偏好**，不是后台联网、导入整个目录或自动写入的授权。M4 首次建立完整基线，已有候选归入发现，不充当新上线提醒。
 15. **会话投影必须用可选注入注册**：`ctx.inject(['sessionProjections'], scoped => registry.register(def))`，缺失注册表的组合（CLI 等）不能因此加载失败。`stateSchema` / `wire.viewSchema` 只需要 `{ parse }`（注册表内部按 `ZodType` 擦除后调用 `.parse`），不必引入 zod；`stateVersion` 在状态字段或折叠语义变化时递增；`state` 必须是纯 JSON。`wire.summary` 默认 true（随会话列表的每一行下发），每轮明细必须显式 `summary: false`，否则列表要携带每个会话的全部轮次。
 16. **`useProjection` 是 slot 的标准 prop，不要自己订阅 `session/event`**：Client 不折叠会话日志；未知 key 返回 `undefined`（能力未挂载或尚无 baseline）。每轮组件用 `turn.turn` 作 key；会话组件用 `useSessions().byId` 的 `parentId` 链找子会话，子会话值来自 summary 投影，缺失时只计入“未就绪”，不要逐个子会话发 RPC。
-17. **金额只从本地价格表算**：单价是 USD / 1M tokens；分段按 `input+cacheRead+cacheWrite` 选档，严格大于阈值才进档；缺 cacheRead/cacheWrite 时按选中档位的 input 计；没有任何价格时显示 `—`，不能显示 0。金额不写入会话日志或数据目录，改价后由 Client 重算。
+17. **金额只从本地价格表算**：USD / 1M tokens，按 `input+cacheRead+cacheWrite` 严格大于阈值选档。M3 缺缓存价时回退输入价；M7 按请求选档，只有来源明确这样计费才能回退。缺价不是零；金额不落盘。详见 [M7 计费和占比](docs/v2/M7.md)。
 
 18. **工具注册不需要 import DSH 包**：`ctx.tools.register` 只要求定义对象带 `name`/`description`/`parameters`/`output`/`execute`；`parameters` 是原生 JSON Schema，`output.render` 返回内容块。结构声明在 `src/host/dsh.ts`。
-19. **`tools/pre-execute` 的 `ask` 是唯一写入门禁**：返回 `{ kind: 'ask', reason, displayReason }` 后由 `tools` 流水线调用 `ctx.approval.request`；`rejected`/`cancelled`/`unavailable`/`policy: never` 都不会执行工具。不要加绕过开关；没有审批通道时失败关闭是预期行为。
+19. **智能体写入工具必须经过 `tools/pre-execute` 的 `ask`**：返回 `{ kind: 'ask', reason, displayReason }` 后由 `tools` 流水线调用 `ctx.approval.request`；`rejected`/`cancelled`/`unavailable`/`policy: never` 都不会执行工具。后台策略不是工具授权；工具不得借定时任务绕过审批。
 20. **工具结果会进入会话日志与下一次请求**：必须裁剪。`models_helper_check` 只返回计数 + 每路由 20 行/总计 120 行/10 条价格变化，超出显式 `truncated`；不要直接把 `DiffResult` 原样返回。
-21. **`bindingApply` 依赖 Host 内存里的最近一次 diff**：`bindingDiff`/`bindingBind` 成功后才可 apply；插件重载、应用成功或锁变更都会清掉它，必须重新检查。工具与界面共用这条规则。
+21. **M3 的 `bindingApply` 依赖路由最近一次 diff**。M4 改为独立计划，区分界面、工具和后台，过期或语义不明确时拒绝并要求重查。不能用后台结果替换用户正在审核的内容。
 22. **错误消息要按 code 本地化**：Host 的 `RpcError.message` 是中文诊断；Client 用 `src/client/errors.ts` 按 `code` 取 `errorCode.*`，未知 code 走通用文案。新增错误码时同步 `src/shared/errors.ts` 与两个 locale 字典（`test/locales.test.ts` 会检查）。
 
 ## 7. 常用命令
@@ -201,7 +204,7 @@ pnpm run check        # 以上三步顺序执行；提交前运行
 
 ## 8. 开发与验证循环
 
-1. 修改 `src/`，运行 `pnpm run check`。
+1. 修改 `src/`，运行 `pnpm run check`。下列安装、重载、在线查询及真实写入仅在用户明确授权的环境验证；否则用隔离夹具并在交接中标出未验证项。不要自行改变用户审批策略。
 2. **首次**：把仓库目录作为本地插件安装（插件页的「添加插件」，或智能体的 `plugin_manager install_bundle`，target 为仓库绝对路径）。
 3. **之后**：停用再启用插件包，让 Host 加载新代码；刷新页面，让 Client 加载新代码。
 4. 验证手段（按优先级）：
@@ -209,13 +212,13 @@ pnpm run check        # 以上三步顺序执行；提交前运行
    - 没有浏览器控制时，Host 的状态落在数据目录：`snapshots.json`（模型字段快照）、`prices.json`（价格快照）、`cache/*.meta.json`（来源获取时间与失败原因）；写入结果可直接读 `<DSH_HOME>/profiles/<profile>/cordis.patch.yml` 核对（价格覆盖在插件 Config 的 `priceOverrides` 下）。
    - 会话投影的落盘证据是 `<DSH_HOME>/storages/session_projcache/sessions/<sessionId>.json`：`turn/end` 会写入当前会话的 checkpoint，`record.rows.modelsHelperUsage` 应出现（summary 单元），`modelsHelperTurns` 为 `summary: false` 时同样在 rows 里但不会随会话列表下发。页面未刷新时用它能确认 Host 单元已注册并折叠。
    - 纯逻辑（归一化、合并、差异）一律写 vitest 单测，不依赖 DSH 运行时。
-   - M3 工具：重载 Host 后在新一轮让智能体调用 `models_helper_status`/`models_helper_check`，与界面逐项对比；apply 需把审批策略切回 `ask`，先验证拒绝不写入，再用临时路由验证批准写入并清理。
+   - M3 工具：重载 Host 后在新一轮让智能体调用 `models_helper_status`/`models_helper_check`，与界面逐项对比；有审批通道和测试授权时先验证拒绝不写入，再用临时路由验证批准写入并清理。
 5. 测试中改动过的用户状态（如临时供应商）必须恢复。写入测试本身就遵循"增加后立即删除"。
 6. 涉及来源同步的改动要验证两条路径：在线成功（拿到新数据）与失败回退（缓存数据 + 数据获取时间标注）；价格与估算相关改动还要确认渲染路径没有发起来源请求。
 
 ## 9. 编码约定
 
-- RPC：方法名形如 `<领域>.<动作>`，例如 `helper.status`、`binding.diff`。在 `src/shared/rpc.ts` 的 `RpcMethods` 中声明参数和结果类型，在 `src/host/actions.ts` 中实现、`src/host/index.ts` 中注册；业务错误抛 `RpcError(code, message)`，code 统一以 `models-helper/` 为前缀。
+- RPC：方法名形如 `<领域>.<动作>`，例如 `helper.status`、`binding.diff`。通过 `src/shared/rpc.ts` 的 `RpcMethods` 统一暴露参数和结果类型；Host 领域模块实现、`src/host/index.ts` 注册。可按领域拆分，不要求把全部逻辑追加到 `actions.ts`。业务错误抛 `RpcError(code, message)`，code 统一以 `models-helper/` 为前缀。
 - 一个操作只实现一次，放在 Host；界面和智能体工具调用同一个 Host 方法。工具的裁剪/选择转换放在边缘，不复制业务逻辑。
 - 新增 RPC 错误码时同步 `src/shared/errors.ts` 和 `src/client/locales.ts` 的 `errorCode.*`；不要让 Client 直接显示 Host 的中文错误消息。
 - 合并引擎、差异计算写成纯函数，输入为 SourceModel、模板模型、绑定和快照，输出期望配置和差异；I/O 留在边缘。
