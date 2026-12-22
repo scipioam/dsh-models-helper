@@ -6,7 +6,8 @@ import { makeHost } from './host-fixture.ts'
 import { goTemplates, goPublic, goDev, routerPublic } from './public-catalog-fixture.ts'
 import { expectLossless } from './lossless.ts'
 import { bindingApply, bindingBind, bindingDiff, bindingLock, bindingUnbind, cloneApply, clonePlan, helperStatus } from '../src/host/actions.ts'
-import { applyPlans, catalogList, clearPlans, confirmPrices } from '../src/host/updates.ts'
+import { applyPlans, catalogList, clearPlans, confirmPrices, toolPlan } from '../src/host/updates.ts'
+import { defaultApplySelection } from '../src/shared/selection.ts'
 import { editGroups, groupsList, previewKeys, replaceKeys, routeIdentity } from '../src/host/groups.ts'
 import { dataDir, legacyDir, readBindings, readPriceFile } from '../src/host/store.ts'
 import { fetchCatalog, scopeOf } from '../src/host/catalog.ts'
@@ -1581,5 +1582,283 @@ describe('M4-R11 registered tools', () => {
     const failed = await run(CHECK_TOOL, { route: 'ok' })
     expect(failed).toMatchObject({ results: [{ error: 'HTTP 403' }] })
     await run(STATUS_TOOL)
+  })
+})
+
+describe('M4-R12 group addition targets', () => {
+  const fresh = 'demo/review-fresh'
+  const limits = { limit: { context: 64000, output: 16000 }, modalities: { input: ['text'] } }
+  const follow = { mode: 'follow', additions: 'add' } as const
+  const gateway = 'https://openrouter.ai/api/v1'
+  const chat = '/api/v1/chat/completions'
+  const messages = '/api/v1/messages'
+
+  function routerModel(id: string, endpoints?: string[]) {
+    return { id, name: id, endpoints, supported_parameters: ['tools'],
+      ...id.endsWith('-old') ? {} : { context_length: 64000, top_provider: { max_completion_tokens: 16000 },
+        architecture: { input_modalities: ['text'], output_modalities: ['text'] } } }
+  }
+
+  function expectChoice(diff: BindingDiff) {
+    expect(diff.planId).toBeDefined()
+    expect(diff.added.some(m => m.id === fresh)).toBe(false)
+    expect(diff.candidates.find(m => m.id === fresh)).toMatchObject({
+      kind: 'candidate', defaultChecked: false, requiresRouteChoice: true,
+    })
+    expect(defaultApplySelection(diff).some(m => m.id === fresh)).toBe(false)
+  }
+
+  async function twoChats(kind: 'models-dev' | 'legacy' | 'openrouter' | 'go-public', autoIncludeNew = true) {
+    const routes = ['chat-a', 'chat-b']
+    const host = await setup([], routes)
+    const { ctx, state } = host
+    const old = routes.map(r => r + '-old')
+    for (const route of routes) {
+      const id = route + '-old'
+      state.providers[route]!.models = [{ id, name: id }]
+      state.bindings[route]!.autoIncludeNew = autoIncludeNew
+      if (kind === 'legacy' || kind === 'openrouter') {
+        state.providers[route]!.baseURL = gateway
+        Object.assign(state.bindings[route]!, { template: 'openrouter', source: { kind: 'openrouter' }, baseURL: gateway })
+      }
+    }
+    templates.push({ id: 'router-template', provider: 'openrouter', api, baseUrl: gateway })
+    const groupId = await group(ctx, routes)
+    if (kind === 'go-public') await editGroups(ctx, { method: 'groups.authorize',
+      args: { ...version(ctx), groupId, access: kind, confirm: true } })
+    await policy(ctx, groupId, follow)
+    function respond(ids: string[]) {
+      if (kind === 'go-public') return serve({ data: ids.map(id => ({
+        id, name: id, tool_call: true, api: { 'chat-completions': { base_url: baseURL } }, ...id === fresh ? limits : {},
+      })) })
+      if (kind !== 'models-dev') return serve({ data: ids.map(id => routerModel(id, kind === 'legacy' ? undefined : [chat])) })
+      const body = doc(ids)
+      if (ids.includes(fresh)) Object.assign(body[template].models[fresh]!, limits)
+      return serve(body)
+    }
+    respond(old)
+    const baseline = await bindingDiff(ctx, { groupId })
+    expect(baseline.results).toHaveLength(2)
+    expect(baseline.results.every(d => d.planId && !d.added.length && !d.candidates.length)).toBe(true)
+    respond([...old, fresh])
+    return { ...host, groupId }
+  }
+
+  it.each([
+    ['models-dev', false], ['models-dev', true], ['legacy', false], ['legacy', true],
+    ['go-public', true], ['openrouter', true],
+  ] as const)('keeps both Chat routes pending with %s and autoIncludeNew=%s', async (kind, preference) => {
+    const { ctx, state, groupId } = await twoChats(kind, preference)
+    const before = structuredClone(state.providers)
+    const single = await check(ctx, 'chat-a')
+    await enable(ctx)
+    await tick(ctx)
+    expect(state.providers).toEqual(before)
+    expect(await history(ctx)).toEqual([])
+    expect(Object.values((await readState(ctx)).timers)).toMatchObject([{ failures: 0 }])
+    expectChoice(single)
+    const { results } = await bindingDiff(ctx, { groupId })
+    expect(results).toHaveLength(2)
+    for (const diff of results) expectChoice(diff)
+  })
+
+  async function mixed(reverse = false) {
+    const routes = reverse ? ['messages', 'chat'] : ['chat', 'messages']
+    const host = await setup([], routes)
+    const { ctx, state } = host
+    for (const route of routes) {
+      const target = route === 'chat' ? { api, baseURL: gateway }
+        : { api: 'anthropic-messages', baseURL: 'https://openrouter.ai/api' }
+      const id = route + '-old'
+      Object.assign(state.providers[route]!, target, { models: [{ id, name: id }] })
+      Object.assign(state.bindings[route]!, target, { template: 'openrouter', source: route === 'chat'
+        ? { kind: 'models-dev', provider: 'openrouter' } : { kind: 'openrouter' } })
+      templates.push({ id, provider: 'openrouter', api: target.api, baseUrl: target.baseURL })
+    }
+    const groupId = await group(ctx, routes)
+    await policy(ctx, groupId, follow)
+    function respond(dev: string[], official: string[], endpoints = [messages], status = 200) {
+      const body = { openrouter: { id: 'openrouter', api: gateway, npm: '@openrouter/ai-sdk-provider',
+        models: { 'chat-old': { id: 'chat-old', name: 'chat-old', tool_call: true },
+          ...Object.fromEntries(dev.map(id => [id, { id, name: id, tool_call: true, ...limits }])) } } }
+      const data = [routerModel('messages-old', [messages]), ...official.map(id => routerModel(id, endpoints))]
+      const fetch = vi.fn(async (url: string) => url === 'https://models.dev/api.json'
+        ? Response.json(body) : Response.json({ data }, { status }))
+      vi.stubGlobal('fetch', fetch)
+      return fetch
+    }
+    respond([], [])
+    const baseline = await bindingDiff(ctx, { groupId })
+    expect(baseline.results.every(d => d.planId && d.catalog?.complete)).toBe(true)
+    return { ...host, groupId, respond }
+  }
+
+  it.each(['messages', 'both'])('protects both sides of mixed sources when the official endpoint is %s', async kind => {
+    const { ctx, state, respond } = await mixed(kind === 'both')
+    const before = structuredClone(state.providers)
+    const fetch = respond([fresh], [fresh], kind === 'both' ? [chat, messages] : [messages])
+    const single = await check(ctx, 'chat')
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://models.dev/api.json'])
+    expect((await readState(ctx)).routes.messages?.seen[fresh]).toBeUndefined()
+    const all = await bindingDiff(ctx, {}, 'tool')
+    await enable(ctx)
+    await tick(ctx)
+    expect(state.providers).toEqual(before)
+    expect(await history(ctx)).toEqual([])
+    expectChoice(single)
+    expect(all.results).toHaveLength(2)
+    for (const diff of all.results) {
+      expectChoice(diff)
+      expectChoice(toolPlan(ctx, diff.route, diff.planId)!.diff)
+    }
+    expectChoice((await bindingDiff(ctx, { route: 'chat', modelId: fresh })).results[0]!)
+  })
+
+  it('keeps an explicit second transport protected even before the other source lists the ID', async () => {
+    const { ctx, state, respond, groupId } = await mixed()
+    const before = structuredClone(state.providers)
+    respond([], [fresh], [chat, messages])
+    const { results } = await bindingDiff(ctx, { groupId })
+    await enable(ctx)
+    await tick(ctx)
+    expect(state.providers).toEqual(before)
+    expect(await history(ctx)).toEqual([])
+    expectChoice(results.find(d => d.route === 'messages')!)
+  })
+
+  it('keeps unique additions in the same batch and protects a shared ID before automatic filtering', async () => {
+    const { ctx, state, respond, groupId } = await mixed()
+    await editGroups(ctx, { method: 'groups.ignore', args: { ...version(ctx), groupId,
+      rule: { kind: 'model', value: fresh, routeId: 'messages' } } })
+    respond([fresh, 'chat-only'], [fresh, 'messages-only'])
+    const { results } = await bindingDiff(ctx, { groupId })
+    await enable(ctx)
+    await tick(ctx)
+    for (const diff of results) {
+      const route = diff.route
+      expect(state.providers[route]!.models).toMatchObject([{ id: route + '-old' }, { id: route + '-only' }])
+      expect(diff.added.map(m => m.id)).toEqual([route + '-only'])
+    }
+    expectChoice(results.find(d => d.route === 'chat')!)
+    expect(await history(ctx)).toMatchObject([{ origin: 'background', items: [
+      { routeId: 'chat', modelId: 'chat-only', field: 'add', status: 'applied' },
+      { routeId: 'messages', modelId: 'messages-only', field: 'add', status: 'applied' },
+    ] }])
+  })
+
+  it('does not infer uniqueness from an unavailable sibling or its old catalog', async () => {
+    const { ctx, state, respond, groupId } = await mixed()
+    const before = structuredClone(state.providers)
+    respond([fresh], [], [messages], 503)
+    const { results } = await bindingDiff(ctx, { groupId })
+    expect(results[1]?.planId).toBeUndefined()
+    await enable(ctx)
+    await tick(ctx)
+    expect(state.providers).toEqual(before)
+    expect(await history(ctx)).toEqual([])
+    expectChoice(results[0]!)
+  })
+
+  it('allows an explicit route, then maintains it without adding the same ID on its sibling', async () => {
+    const { ctx, state, groupId } = await twoChats('models-dev')
+    const diff = await check(ctx, 'chat-b')
+    await bindingApply(ctx, selection(diff, [{ id: fresh, mode: 'add' }]))
+    const next = doc(['chat-a-old', 'chat-b-old', fresh])
+    Object.assign(next[template].models[fresh]!, limits, { limit: { context: 128000, output: 16000 } })
+    serve(next)
+    await enable(ctx)
+    await tick(ctx)
+    expect(state.providers['chat-a']!.models).toEqual([{ id: 'chat-a-old', name: 'chat-a-old' }])
+    expect(state.providers['chat-b']!.models).toMatchObject([{ id: 'chat-b-old' }, { id: fresh, contextWindow: 128000 }])
+    expect(await history(ctx)).toMatchObject([
+      { origin: 'background', items: [{ routeId: 'chat-b', modelId: fresh, field: 'contextWindow', status: 'applied' }] },
+      { origin: 'ui', items: [{ routeId: 'chat-b', modelId: fresh, field: 'add', status: 'applied' }] },
+    ])
+    expectChoice((await bindingDiff(ctx, { groupId })).results[0]!)
+  })
+
+  it('rejects an ambiguous background add even if the caller edits the returned diff', async () => {
+    const { ctx, state, groupId } = await twoChats('models-dev')
+    const before = structuredClone(state.providers)
+    await enable(ctx)
+    const diff = (await bindingDiff(ctx, { groupId }, 'background')).results[0]!
+    const row = [...diff.added, ...diff.candidates].find(m => m.id === fresh)!
+    row.requiresRouteChoice = false
+    const plans = [selection(diff, [{ id: fresh, mode: 'add' }])]
+    await expect(applyPlans(ctx, { plans }, 'background')).rejects.toMatchObject({ code: 'models-helper/selection-invalid' })
+    expect(state.providers).toEqual(before)
+    expect(await history(ctx)).toEqual([])
+  })
+
+  it('rechecks an unselected sibling if a manual check finds another target before commit', async () => {
+    const { ctx, state, respond, groupId } = await mixed()
+    const before = structuredClone(state.providers)
+    await enable(ctx)
+    respond([fresh], [])
+    const diff = (await bindingDiff(ctx, { groupId }, 'background')).results[0]!
+    expect(diff.added.map(m => m.id)).toEqual([fresh])
+    const plans = [selection(diff, [{ id: fresh, mode: 'add' }])]
+    respond([fresh], [fresh])
+    expectChoice(await check(ctx, 'messages'))
+    await expect(applyPlans(ctx, { plans }, 'background')).rejects.toMatchObject({ code: 'models-helper/revision' })
+    expect(state.providers).toEqual(before)
+    expect(await history(ctx)).toEqual([])
+  })
+
+  it.each([true, false])('proves a unique target from one shared document with autoIncludeNew=%s', async preference => {
+    const { ctx, state } = await setup([], ['chat', 'messages'])
+    templates.splice(0, templates.length, ...structuredClone(goTemplates))
+    const other = templates.find(t => t.api === 'anthropic-messages')!
+    const target = { api: other.api, baseURL: other.baseUrl }
+    Object.assign(state.bindings.messages!, target)
+    state.bindings.chat!.autoIncludeNew = preference
+    Object.assign(state.providers.messages!, target, { models: [{ id: other.id }] })
+    state.providers.chat!.models = [{ id: 'chat-old', name: 'chat-old' }]
+    const groupId = await group(ctx, ['chat', 'messages'])
+    await policy(ctx, groupId, follow)
+    const body = doc(['chat-old'])
+    Object.assign(body[template].models, { [other.id]: { id: other.id, tool_call: true,
+      provider: { npm: '@ai-sdk/anthropic', api: other.baseUrl } } })
+    serve(body)
+    expect((await bindingDiff(ctx, { groupId })).results.every(d => d.planId)).toBe(true)
+    const sibling = (await readState(ctx)).routes.messages
+    Object.assign(body[template].models, { [fresh]: { id: fresh, tool_call: true, ...limits } })
+    const fetch = serve(body)
+    const diff = await check(ctx, 'chat')
+    const rows = preference ? diff.added : diff.candidates
+    expect(rows).toMatchObject([{ id: fresh, defaultChecked: preference }])
+    expect(rows[0]?.requiresRouteChoice).not.toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect((await readState(ctx)).routes.messages).toEqual(sibling)
+    await enable(ctx)
+    await tick(ctx)
+    expect(state.providers.chat!.models).toMatchObject([{ id: 'chat-old' }, { id: fresh }])
+    expect(state.providers.messages!.models).toEqual([{ id: other.id }])
+    expect(await history(ctx)).toMatchObject([{ origin: 'background', items: [
+      { routeId: 'chat', modelId: fresh, field: 'add', status: 'applied' },
+    ] }])
+  })
+
+  it('adds once per independent account, including when the check spans both groups', async () => {
+    const { ctx, state } = await setup(['old'], ['a', 'b'])
+    state.credentials.set('b_API_KEY', 'other-account')
+    for (const route of ['a', 'b']) {
+      const saved = await editGroups(ctx, { method: 'groups.save', args: {
+        ...version(ctx), name: route, routes: [route], confirm: true,
+      } })
+      await policy(ctx, saved.groups.find(g => g.name === route && g.confirmed)!.groupId, follow)
+    }
+    serve(doc(['old']))
+    await bindingDiff(ctx, {})
+    const body = doc(['old', fresh])
+    Object.assign(body[template].models[fresh]!, limits)
+    serve(body)
+    const { results } = await bindingDiff(ctx, {})
+    expect(results.map(d => d.added.map(m => m.id))).toEqual([[fresh], [fresh]])
+    await enable(ctx)
+    await tick(ctx)
+    for (const route of ['a', 'b']) expect(state.providers[route]!.models).toMatchObject([{ id: 'old' }, { id: fresh }])
+    expect((await history(ctx)).map(batch => batch.items)).toEqual(['b', 'a'].map(routeId =>
+      [{ routeId, modelId: fresh, field: 'add', status: 'applied' }]))
   })
 })

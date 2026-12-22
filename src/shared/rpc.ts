@@ -364,7 +364,7 @@ export interface ModelDiff {
   /** Tool support for automatic writes and endpoint evidence for Go additions. */
   tools?: boolean
   explicitEndpoint?: boolean
-  /** More than one transport may serve this addition in the same group. */
+  /** A single target route could not be established in this account group. */
   requiresRouteChoice?: boolean
   changeId?: string
   id: string

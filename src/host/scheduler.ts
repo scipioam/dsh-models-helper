@@ -59,7 +59,8 @@ async function synchronize(ctx: HostContext, group: Group, signal: AbortSignal) 
   // a check under a new group's authority using the old group's policy.
   if (digest(settingsView(ctx).config) !== digest(config)) return false
   const { results } = await bindingDiff(ctx, { groupId: group.groupId }, 'background', signal)
-  if (!results.length || results.some(diff => !diff.catalog?.complete || !diff.planId)) return false
+  if (!results.length || results.length !== group.members.length ||
+      results.some(diff => !diff.catalog?.complete || !diff.planId)) return false
   const plans: ApplyArgs[] = []
   for (const diff of results) {
     const selection = automatic(diff, group.policy)
