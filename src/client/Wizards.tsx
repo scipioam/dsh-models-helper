@@ -51,6 +51,7 @@ export interface CloneWizardProps {
 
 export function CloneWizard(props: CloneWizardProps): ReactElement {
   const { plan, api, t, isOpenRouter, onSource, onCancel, onDone } = props
+  const [copyKey, setCopyKey] = React.useState(false)
   const [groups, setGroups] = React.useState<Map<string, GroupState>>(() => initialGroups(plan))
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState<string | undefined>(undefined)
@@ -84,7 +85,7 @@ export function CloneWizard(props: CloneWizardProps): ReactElement {
     }
     setBusy(true)
     setError(undefined)
-    const result = await api.call('clone.apply', { provider: plan.provider, source: plan.source, groups: chosen })
+    const result = await api.call('clone.apply', { planId: plan.planId, copyKey, provider: plan.provider, source: plan.source, groups: chosen })
     setBusy(false)
     if (result.ok) onDone(result.value)
     else setError(errorText(t, result.error))
@@ -179,6 +180,7 @@ export function CloneWizard(props: CloneWizardProps): ReactElement {
       ) : null}
       <div className="dmh-hint">{t('clone.hint')}</div>
       {plan.groups.map(groupCard)}
+      <label className="dmh-check"><input type="checkbox" checked={copyKey} onChange={e => setCopyKey(e.target.checked)} />{t('clone.copyKey')}</label>
       {error === undefined ? null : <Banner kind="err">{t('error', { message: error })}</Banner>}
       <div className="dmh-actions">
         <button type="button" className="dmh-button dmh-button-primary" disabled={busy} onClick={() => { void confirm() }}>

@@ -19,6 +19,7 @@ import type {
 import type { Binding, PriceOverrides } from './domain.ts'
 import { normalizePrice } from '../shared/cost.ts'
 import { loadTemplateCatalog, type PiAiModel, type TemplateCatalog } from './pi-ai.ts'
+import { exclusive, safeId } from './state.ts'
 import { RpcError } from './rpc.ts'
 import { effectiveConfig, effectiveProfile, routeDirectory, routeIds } from './routes.ts'
 import { readBindings, readPriceFile, readPriceOverrides, writePriceOverride } from './store.ts'
@@ -138,16 +139,16 @@ export async function pricesList(ctx: HostContext): Promise<PricesResult> {
     const template = binding?.template ?? route
     const snapshotModels = snapshot?.models ?? {}
     const models = modelRefs(ctx, route, catalog, template, snapshotModels).map((ref) => {
-      const snapshotFetchedAt = snapshot?.fetchedAt
+      const legacyAt = snapshot?.legacyAt?.[ref.id]
       return resolved(
         route,
         ref,
         catalog,
         overrideFor(overrides, binding, route, ref.id),
         normalizePrice(snapshotModels[ref.id]),
-        snapshotFetchedAt,
-        snapshot?.online,
-        snapshot?.staleReason,
+        legacyAt ?? snapshot?.fetchedAt,
+        legacyAt ? false : snapshot?.online,
+        legacyAt ? undefined : snapshot?.staleReason,
       )
     })
     routes.push({
@@ -168,14 +169,14 @@ export async function pricesList(ctx: HostContext): Promise<PricesResult> {
 export async function setPriceOverride(ctx: HostContext, args: SetPriceOverrideArgs): Promise<SetPriceOverrideResult> {
   const route = typeof args.route === 'string' ? args.route : ''
   const model = typeof args.model === 'string' ? args.model : ''
-  if (route.length === 0 || model.length === 0) throw new RpcError('models-helper/bad-request', '参数无效')
+  if (!safeId(route) || !safeId(model)) throw new RpcError('models-helper/bad-request', '参数无效')
   if (!routeIds(ctx).includes(route)) throw new RpcError('models-helper/route-missing', `llm-pi-ai 中没有供应商 "${route}"`)
   if (args.price === null) {
-    await writePriceOverride(ctx, route, model, null)
+    await exclusive(ctx, () => writePriceOverride(ctx, route, model, null))
     return { route, model }
   }
   const price = normalizePrice(args.price)
   if (price === undefined) throw new RpcError('models-helper/bad-request', '价格无效：input/output 必须是非负数')
-  await writePriceOverride(ctx, route, model, price)
+  await exclusive(ctx, () => writePriceOverride(ctx, route, model, price))
   return { route, model, override: price }
 }

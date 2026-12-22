@@ -114,7 +114,7 @@ describe('planGroup', () => {
       contextWindow: 200000,
       maxTokens: 64000,
       thinkingLevelMap: { off: null, low: 'low', medium: 'medium', high: 'high' },
-      compat: { supportsTemperature: false, supportsMidConvoSystemMessages: true },
+      compat: { supportsTemperature: false, supportsMidConvoSystemMessages: true, sessionAffinityFormat: "withheld" },
       cost: { input: 1, output: 5 },
     }),
     template({ id: 'legacy-model', name: 'Legacy', contextWindow: 100000, maxTokens: 8000 }),
@@ -133,7 +133,7 @@ describe('planGroup', () => {
     expect(haiku?.provenance.contextWindow).toBe('source')
     expect(haiku?.fields.reasoningEfforts).toEqual({ off: null, minimal: 'minimal', low: 'low', medium: 'medium', high: 'high' })
     // supportsTemperature is not set by every template model: stays on the model.
-    expect(haiku?.fields.compat).toEqual({ supportsTemperature: false })
+    expect(haiku?.fields.compat).toEqual({ supportsTemperature: false, supportsMidConvoSystemMessages: true })
     expect(plan.routeCompat).toEqual({})
     expect(plan.templateOnly).toBe(1)
     expect(plan.noTemplate).toBe(1)

@@ -14,13 +14,19 @@ import type { Binding, PriceFile, PriceOverrides, SnapshotFile } from './domain.
 import { LLM_PI_AI_NS } from './domain.ts'
 import { normalizePrice } from '../shared/cost.ts'
 import { readCacheEntry } from './cache.ts'
-import { iso } from './util.ts'
+import { deepEqual, iso } from './util.ts'
 
 /** Plugin data directory: `<DSH home>/integrations/dsh-models-helper`. */
-export function dataDir(ctx: HostContext): string {
+export function legacyDir(ctx: HostContext): string {
   const home = ctx.get('profileContext')?.home
   if (home === undefined) throw new Error('profileContext service is unavailable')
   return `${home}/integrations/dsh-models-helper`
+}
+
+export function dataDir(ctx: HostContext): string {
+  const name = ctx.get('profileContext')?.name
+  if (!name) throw new Error('profile name unavailable')
+  return join(legacyDir(ctx), 'profiles', Buffer.from(name).toString('hex'))
 }
 
 function cacheDir(ctx: HostContext): string {
@@ -73,7 +79,8 @@ function normalizeBinding(route: string, value: unknown): Binding | undefined {
   if (typeof raw.template !== 'string' || typeof raw.api !== 'string' || typeof raw.baseURL !== 'string') return undefined
   return {
     route,
-    source,
+    ...typeof raw.instanceId === 'string' ? { instanceId: raw.instanceId } : {},
+    source: source.kind === 'openrouter' ? { kind: 'openrouter' } : { kind: 'models-dev', provider: source.provider },
     template: raw.template,
     api: raw.api as Binding['api'],
     baseURL: raw.baseURL,
@@ -86,16 +93,19 @@ function normalizeBinding(route: string, value: unknown): Binding | undefined {
   }
 }
 
-/** Store one binding, retrying once if another writer moved the revision. */
+/** Retry unrelated namespace churn only while the target is unchanged. */
 export async function writeBinding(ctx: HostContext, binding: Binding): Promise<void> {
   const settings = ctx.get('settings')
   const ns = selfNamespace(ctx)
   if (settings === undefined || ns === undefined) throw new Error('the plugin settings namespace is unavailable')
+  const read = () => (descriptor(ctx, ns)?.user as { bindings?: Record<string, object> })?.bindings?.[binding.route]
+  const before = read()
   let lastError: unknown
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
+      if (attempt && !deepEqual(before, read())) throw lastError
       const current = descriptor(ctx, ns)
-      await settings.mutate(ns, [{ op: 'set', path: ['bindings', binding.route], value: binding }], current?.revision)
+      await settings.mutate(ns, [{ op: 'set', path: ['bindings', binding.route], value: { ...before, ...binding } }], current?.revision)
       return
     } catch (error) {
       lastError = error
@@ -103,13 +113,6 @@ export async function writeBinding(ctx: HostContext, binding: Binding): Promise<
     }
   }
   throw lastError
-}
-
-export async function removeBinding(ctx: HostContext, route: string): Promise<void> {
-  const settings = ctx.get('settings')
-  const ns = selfNamespace(ctx)
-  if (settings === undefined || ns === undefined) throw new Error('the plugin settings namespace is unavailable')
-  await settings.mutate(ns, [{ op: 'unset', path: ['bindings', route] }], descriptor(ctx, ns)?.revision)
 }
 
 // ---------------------------------------------------------------------------
@@ -153,17 +156,7 @@ export async function writePriceOverride(ctx: HostContext, route: string, model:
       ? { op: 'unset' as const, path: ['priceOverrides', route] }
       : { op: 'unset' as const, path: ['priceOverrides', route, model] }
     : { op: 'set' as const, path: ['priceOverrides', route, model], value: price }
-  let lastError: unknown
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      await settings.mutate(ns, [op], descriptor(ctx, ns)?.revision)
-      return
-    } catch (error) {
-      lastError = error
-      if (!/changed since it was read/.test(error instanceof Error ? error.message : String(error))) throw error
-    }
-  }
-  throw lastError
+  await settings.mutate(ns, [op], descriptor(ctx, ns)?.revision)
 }
 
 // ---------------------------------------------------------------------------
@@ -173,20 +166,21 @@ export async function writePriceOverride(ctx: HostContext, route: string, model:
 /** Serialize writes per file so two RPC calls cannot interleave a rename. */
 const writeChains = new Map<string, Promise<unknown>>()
 
-async function readJson<T>(path: string, fallback: T): Promise<T> {
+async function readJson<T>(path: string, fallback: T, strict = false): Promise<T> {
   try {
     return JSON.parse(await readFile(path, 'utf8')) as T
-  } catch {
+  } catch (error) {
+    if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return fallback
   }
 }
 
-async function writeJson(path: string, value: unknown): Promise<void> {
+export async function writeJson(path: string, value: unknown): Promise<void> {
   const previous = writeChains.get(path) ?? Promise.resolve()
   const next = previous.then(async () => {
     await mkdir(dirname(path), { recursive: true })
     const temp = `${path}.${process.pid}.tmp`
-    await writeFile(temp, `${JSON.stringify(value)}\n`, 'utf8')
+    await writeFile(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 })
     await rename(temp, path)
   })
   writeChains.set(path, next.catch(() => undefined))
@@ -209,8 +203,8 @@ export async function writeSnapshotFile(ctx: HostContext, file: SnapshotFile): P
   await writeJson(snapshotPath(ctx), file)
 }
 
-export async function readPriceFile(ctx: HostContext): Promise<PriceFile> {
-  return readJson<PriceFile>(pricesPath(ctx), { routes: {} })
+export async function readPriceFile(ctx: HostContext, strict = false): Promise<PriceFile> {
+  return readJson<PriceFile>(pricesPath(ctx), { routes: {} }, strict)
 }
 
 export async function writePriceFile(ctx: HostContext, file: PriceFile): Promise<void> {

@@ -209,12 +209,13 @@ export interface GroupPlan {
  * (they show up as "removed from source" on later checks).
  */
 export function planGroup(input: {
+  existingCompat?: Record<string, unknown>
   api: Protocol
   sourceModels: readonly SourceModel[]
   templateModels: readonly PiAiModel[]
 }): GroupPlan {
   const { api, sourceModels, templateModels } = input
-  const routeCompat = routeCompatFor(templateModels, api)
+  const routeCompat = input.existingCompat ?? routeCompatFor(templateModels, api)
   const sourceById = new Map(sourceModels.map(model => [model.id, model]))
   const templateById = new Map(templateModels.map(model => [model.id, model]))
   const ids: string[] = []
@@ -248,6 +249,11 @@ function planModel(input: {
   const fields: ModelFields = {}
   const provenance: Partial<Record<ModelFieldName, Provenance>> = {}
 
+  // Preserve presence without deriving fields from either disputed transport.
+  if (source?.protocolUnverified) {
+    return { id, inTemplate: !!template, templateOnly: false, fields, provenance }
+  }
+
   if (source?.name !== undefined) { fields.name = source.name; provenance.name = 'source' }
   else if (template?.name !== undefined) { fields.name = template.name; provenance.name = 'template' }
 
@@ -260,7 +266,10 @@ function planModel(input: {
   const modalities = inputOf(source?.input) ?? inputOf(template?.input)
   if (modalities !== undefined) { fields.input = modalities; provenance.input = source?.input !== undefined ? 'source' : 'template' }
 
-  const fromTemplate = effortsFromThinkingLevelMap(template?.thinkingLevelMap, api)
+  // Go lists provide per-model capability evidence. A template's defaults
+  // must not replace explicit efforts or promote an inferred set of levels.
+  const fromTemplate = source?.explicitEndpoint !== undefined && source.reasoning !== undefined
+    ? undefined : effortsFromThinkingLevelMap(template?.thinkingLevelMap, api)
   if (fromTemplate !== undefined) {
     fields.reasoningEfforts = fromTemplate
     provenance.reasoningEfforts = 'template'
@@ -281,7 +290,7 @@ function planModel(input: {
   if (compatFromTemplate !== undefined) {
     fields.compat = compatFromTemplate
     provenance.compat = 'template'
-  } else if (template === undefined) {
+  } else if (template === undefined && !source?.gatewayOnly) {
     const series = sameSeries(id, source?.family, input.templateModels)
     const inferred = removeRouteCompat(inferredCompat(series, api), routeCompat)
     if (inferred !== undefined) { fields.compat = inferred; provenance.compat = 'inferred' }

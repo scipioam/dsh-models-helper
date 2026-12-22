@@ -1,3 +1,4 @@
+import type { CatalogInfo, UpdateMethods } from './updates.ts'
 /**
  * Client ↔ Host RPC contract. One exact Fetch route carries every method; the
  * envelope is the Connection `client-request` / `server-response` pair so the
@@ -220,6 +221,7 @@ export interface CloneGroup {
 
 /** Result of `clone.plan`: a forced online read is attempted first. */
 export interface ClonePlan {
+  planId: string
   provider: string
   source: SourceRef
   sourceName?: string
@@ -242,6 +244,8 @@ export interface CloneGroupChoice {
 }
 
 export interface CloneApplyArgs {
+  planId?: string
+  copyKey?: boolean
   provider: string
   source: SourceRef
   groups: CloneGroupChoice[]
@@ -297,6 +301,9 @@ export interface BindingView {
 }
 
 export interface RouteInfo {
+  modelIds?: string[]
+  configured?: boolean
+  canBind?: boolean
   id: string
   displayName: string
   declared: boolean
@@ -344,6 +351,7 @@ export interface HelperStatus {
 
 /** One field's change in a diff. `old`/`new` are JSON values of the field. */
 export interface FieldDiff {
+  protected?: boolean
   field: ModelFieldName
   old?: unknown
   new?: unknown
@@ -353,6 +361,12 @@ export interface FieldDiff {
 export type DiffKind = 'added' | 'candidate' | 'update' | 'conflict' | 'removed'
 
 export interface ModelDiff {
+  /** Tool support for automatic writes and endpoint evidence for Go additions. */
+  tools?: boolean
+  explicitEndpoint?: boolean
+  /** More than one transport may serve this addition in the same group. */
+  requiresRouteChoice?: boolean
+  changeId?: string
   id: string
   kind: DiffKind
   defaultChecked: boolean
@@ -368,6 +382,11 @@ export interface PriceChange {
 }
 
 export interface BindingDiff {
+  planId?: string
+  policyRevision?: number
+  scope?: DiffArgs
+  catalog?: CatalogInfo
+  priceConfirmation?: boolean
   route: string
   source: SourceRef
   template: string
@@ -394,6 +413,9 @@ export interface BindingDiff {
 }
 
 export interface DiffArgs {
+  groupId?: string
+  modelId?: string
+  discover?: boolean
   /** Omit to check every binding. */
   route?: string
 }
@@ -421,12 +443,14 @@ export interface ApplySelection {
 }
 
 export interface ApplyArgs {
+  planId?: string
   route: string
   revision: number
   selection: ApplySelection[]
 }
 
 export interface ApplyResult {
+  batchId?: string
   route: string
   changed: number
   revision: number
@@ -472,7 +496,7 @@ export interface CacheRefreshResult {
 // Method table
 // ---------------------------------------------------------------------------
 
-export interface RpcMethods {
+export interface RpcMethods extends UpdateMethods {
   'helper.status': { args: Record<string, never>; result: HelperStatus }
   'cache.refresh': { args: Record<string, never>; result: CacheRefreshResult }
   'clone.plan': { args: { provider: string; source?: SourceRef }; result: ClonePlan }

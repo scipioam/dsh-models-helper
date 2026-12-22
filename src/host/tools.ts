@@ -15,11 +15,13 @@ import type {
   ApplyResult,
   ApplySelection,
   DiffResult,
+  DiffArgs,
   ModelFieldName,
 } from '../shared/rpc.ts'
 import { MODEL_FIELDS } from '../shared/rpc.ts'
 import { defaultApplySelection } from '../shared/selection.ts'
-import { bindingApply, bindingDiff, helperStatus, readRecentDiff } from './actions.ts'
+import { bindingApply, bindingDiff, helperStatus } from './actions.ts'
+import { toolPlan } from './updates.ts'
 import { RpcError } from './rpc.ts'
 import { countSelection, summaryOfCheck, summaryOfStatus } from './tool-summary.ts'
 
@@ -28,6 +30,7 @@ export const CHECK_TOOL = 'models_helper_check'
 export const APPLY_TOOL = 'models_helper_apply'
 
 interface ApplyToolArgs {
+  planId?: string
   route: string
   revision: number
   accept?: 'recommended'
@@ -50,11 +53,11 @@ function renderJson(_args: unknown, value: unknown): ToolContentBlock[] {
  * is preserved so a caller can still branch on it.
  */
 const TOOL_ERROR_TEXT: Readonly<Record<string, string>> = {
-  'models-helper/refresh-required': 'The diff is no longer available. Call models_helper_check first, then apply with its revision.',
+  'models-helper/refresh-required': 'The diff is no longer available. Call models_helper_check first, then apply with its planId and revision.',
   'models-helper/revision': 'The configuration changed since the check. Call models_helper_check again and apply the new revision.',
   'models-helper/not-bound': 'That provider has no metadata source bound. Bind a source in Settings → Models first.',
   'models-helper/bad-request': 'The arguments were rejected; check the tool parameters.',
-  'models-helper/selection-invalid': 'The selection does not match the latest diff. Call models_helper_check again and use the suggested selection or a subset of its rows.',
+  'models-helper/selection-invalid': 'The selection does not match the specified plan. Call models_helper_check again and use the suggested selection or a subset of its rows.',
   'models-helper/no-selection': 'There is nothing to apply for that route.',
   'models-helper/write-failed': 'Writing the provider configuration failed. Check the Host log for details.',
   'models-helper/unavailable': 'A required service is unavailable; reload the plugin or DSH.',
@@ -67,7 +70,7 @@ function toolFailure(error: unknown): Error {
     const text = TOOL_ERROR_TEXT[error.code] ?? 'The models helper operation failed.'
     return new Error(`${text} (${error.code})`)
   }
-  return error instanceof Error ? error : new Error(String(error))
+  return new Error('Model operation failed. Check the Host status.')
 }
 
 async function runTool<T>(work: () => Promise<T>): Promise<T> {
@@ -78,14 +81,12 @@ async function runTool<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function parseCheckArgs(raw: unknown): { route?: string } {
-  const args = asRecord(raw)
-  if (args === undefined) throw new RpcError('models-helper/bad-request', 'check 参数无效')
-  if (args.route === undefined) return {}
-  if (typeof args.route !== 'string' || args.route.length === 0) {
-    throw new RpcError('models-helper/bad-request', 'route 参数无效')
+function parseCheckArgs(raw: unknown): DiffArgs {
+  const a = asRecord(raw)
+  if (!a || [a.route, a.groupId, a.modelId].some(v => v !== undefined && (typeof v !== 'string' || !v))) {
+    throw new RpcError('models-helper/bad-request', 'check 参数无效')
   }
-  return { route: args.route }
+  return { route: a.route as string | undefined, groupId: a.groupId as string | undefined, modelId: a.modelId as string | undefined }
 }
 
 function parseSelection(value: unknown): ApplySelection[] {
@@ -124,6 +125,7 @@ function parseApplyArgs(raw: unknown): ApplyToolArgs {
   return {
     route: args.route,
     revision: args.revision,
+    planId: typeof args.planId === 'string' ? args.planId : undefined,
     ...args.accept === 'recommended' ? { accept: 'recommended' as const } : {},
     ...selection === undefined ? {} : { selection },
   }
@@ -152,11 +154,11 @@ function selectionOf(raw: unknown): ApplySelection[] | undefined {
 }
 
 /** Build the approval question without trusting an invalid selection. */
-function askDecision(raw: unknown): PreToolDecision {
+function askDecision(ctx: HostContext, raw: unknown): PreToolDecision {
   const route = routeOf(raw)
   const label = route ?? 'the selected provider'
   const explicit = selectionOf(raw)
-  const recent = route === undefined ? undefined : readRecentDiff(route)
+  const recent = route === undefined ? undefined : toolPlan(ctx, route, asRecord(raw)?.planId as string)
   const selection = explicit ?? (recent === undefined ? [] : defaultApplySelection(recent.diff))
   const counts = countSelection(selection)
   const en = `Apply model changes to ${label}: ${counts.add} added, ${counts.update} updated (${counts.fields} fields), ${counts.remove} removed.`
@@ -177,10 +179,12 @@ function statusTool(ctx: HostContext): ToolDefinition {
 function checkTool(ctx: HostContext): ToolDefinition {
   return {
     name: CHECK_TOOL,
-    description: 'Check one bound provider, or every bound provider when route is omitted, for model and field changes from models.dev or OpenRouter. Fetches the source online and falls back to cached data on failure, refreshing the local price snapshot. Returns grouped changes, the diff revision, and a recommended selection. Does not change provider configuration.',
+    description: 'Check a route, one model on a route, a confirmed provider group, or all bindings. Uses the configured public or authorized account catalog. Fetches the source online and falls back to cached data on failure, refreshing the local price snapshot. Returns grouped changes, the planId and revision, and a recommended selection. Does not change provider configuration.',
     parameters: {
       type: 'object',
       properties: {
+        groupId: { type: 'string', description: 'Confirmed group. Do not combine with route.' },
+        modelId: { type: 'string', description: 'Check only this model. Requires route.' },
         route: {
           type: 'string',
           description: 'Provider route id, such as openrouter-custom. Omit to check every bound provider.',
@@ -191,7 +195,7 @@ function checkTool(ctx: HostContext): ToolDefinition {
     output: { schema: { type: 'object', additionalProperties: true }, render: renderJson },
     execute: raw => runTool(async () => {
       const args = parseCheckArgs(raw)
-      const result: DiffResult = await bindingDiff(ctx, args.route === undefined ? {} : { route: args.route })
+      const result: DiffResult = await bindingDiff(ctx, args, 'tool')
       return summaryOfCheck(result)
     }),
   }
@@ -200,7 +204,7 @@ function checkTool(ctx: HostContext): ToolDefinition {
 function applyTool(ctx: HostContext): ToolDefinition {
   return {
     name: APPLY_TOOL,
-    description: 'Apply a checked diff to one provider model list. Use the revision returned by models_helper_check; the call asks the user for approval before writing. Pass accept="recommended" for the recommended selection, or an explicit selection from the latest diff.',
+    description: 'Apply a checked diff to one provider model list. Use the planId and revision returned by models_helper_check; the call asks the user for approval before writing. Pass accept="recommended" for the recommended selection, or an explicit selection from the specified plan.',
     parameters: {
       type: 'object',
       properties: {
@@ -208,6 +212,7 @@ function applyTool(ctx: HostContext): ToolDefinition {
           type: 'string',
           description: 'Provider route id whose checked diff should be applied.',
         },
+        planId: { type: 'string', description: 'Exact planId returned by models_helper_check.' },
         revision: {
           type: 'number',
           description: 'The revision returned by the most recent models_helper_check for this route.',
@@ -219,7 +224,7 @@ function applyTool(ctx: HostContext): ToolDefinition {
         },
         selection: {
           type: 'array',
-          description: 'Explicit rows from the latest diff. Do not combine with accept.',
+          description: 'Explicit rows from the specified plan. Do not combine with accept.',
           items: {
             type: 'object',
             properties: {
@@ -236,13 +241,13 @@ function applyTool(ctx: HostContext): ToolDefinition {
           },
         },
       },
-      required: ['route', 'revision'],
+      required: ['route', 'revision', 'planId'],
       additionalProperties: false,
     },
     output: { schema: { type: 'object', additionalProperties: true }, render: renderJson },
     execute: raw => runTool(async () => {
       const args = parseApplyArgs(raw)
-      const recent = readRecentDiff(args.route)
+      const recent = toolPlan(ctx, args.route, args.planId)
       if (recent === undefined) {
         throw new RpcError('models-helper/refresh-required', '请先执行检查更新')
       }
@@ -254,8 +259,8 @@ function applyTool(ctx: HostContext): ToolDefinition {
       const result: ApplyResult = await bindingApply(ctx, {
         route: args.route,
         revision: args.revision,
-        selection,
-      })
+        selection, planId: args.planId,
+      }, 'tool')
       return result
     }),
   }
@@ -265,11 +270,11 @@ function applyTool(ctx: HostContext): ToolDefinition {
  * Register the three tools and the approval gate. Returns one disposer that
  * unregisters both; the caller owns it through the plugin effect.
  */
-export function registerAgentTools(ctx: HostContext): () => void {
+export function registerAgentTools(ctx: HostContext, host = ctx): () => void {
   const tools = ctx.get('tools')
   if (tools === undefined) return () => undefined
   const disposers: Array<() => void> = []
-  for (const definition of [statusTool(ctx), checkTool(ctx), applyTool(ctx)]) {
+  for (const definition of [statusTool(host), checkTool(host), applyTool(host)]) {
     try {
       disposers.push(tools.register(definition))
     } catch (error) {
@@ -278,7 +283,7 @@ export function registerAgentTools(ctx: HostContext): () => void {
   }
   const off = ctx.on('tools/pre-execute', (exec: PendingToolCall, next: () => Promise<PreToolDecision>) => {
     if (exec.name !== APPLY_TOOL) return next()
-    return askDecision(exec.arguments)
+    return askDecision(host, exec.arguments)
   })
   return () => {
     off()

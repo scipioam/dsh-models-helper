@@ -4,6 +4,7 @@ import { React } from './runtime.ts'
 import type { HelperApi } from './api.ts'
 import type { Translate } from './dsh.ts'
 import type { ApplySelection, BindingDiff, FieldDiff, ModelDiff, ModelFieldName } from '../shared/rpc.ts'
+import { loadPrices } from './prices.ts'
 import { defaultSelection, entryForRow, type SelectionEntry } from './diff-selection.ts'
 import { diffErrorText, errorText } from './errors.ts'
 import { Banner, fieldLabel, fieldText, fmtTime, ProvenanceBadge, Styles } from './ui.tsx'
@@ -33,6 +34,17 @@ export function DiffPanel(props: DiffPanelProps): ReactElement {
     setError(undefined)
     setMessage(undefined)
   }, [diff])
+
+  const confirmPrices = async () => {
+    if (!diff.planId) return
+    setBusy(true)
+    const result = await api.call('updates.confirmPrices', { planId: diff.planId })
+    if (result.ok) {
+      await loadPrices(api, true)
+      setMessage(t('sync.confirmedPrices', { count: result.value.changed }))
+    } else setError(errorText(t, result.error))
+    setBusy(false)
+  }
 
   const selectedCount = [...selection.values()].reduce((count, entry) => count + (entry.mode === 'add' || entry.mode === 'remove' ? 1 : entry.fields.size), 0)
 
@@ -92,7 +104,7 @@ export function DiffPanel(props: DiffPanelProps): ReactElement {
     if (rows.length === 0) return
     setBusy(true)
     setError(undefined)
-    const result = await api.call('binding.apply', { route, revision: diff.revision, selection: rows })
+    const result = await api.call('binding.apply', { route, planId: diff.planId, revision: diff.revision, selection: rows })
     setBusy(false)
     if (!result.ok) {
       setError(errorText(t, result.error))
@@ -178,6 +190,8 @@ export function DiffPanel(props: DiffPanelProps): ReactElement {
       <div className="dmh-group" data-dmh-diff={route}>
         <Styles />
         <Banner kind="err">{diffErrorText(t, diff)}</Banner>
+        {diff.staleReason && <Banner kind="warn">{t('diff.stale', { time: fmtTime(diff.fetchedAt, t), reason: diff.staleReason })}</Banner>}
+        <button type="button" className="dmh-button" onClick={onRecheck}>{t('diff.recheck')}</button>
       </div>
     )
   }
@@ -196,7 +210,7 @@ export function DiffPanel(props: DiffPanelProps): ReactElement {
     <div className="dmh-group" data-dmh-diff={route}>
       <Styles />
       <div className="dmh-row dmh-spread">
-        <span className="dmh-title">{t('diff.title')}</span>
+        <span className="dmh-title">{diff.scope?.discover ? t('sync.discover') : t('diff.title')} {diff.scope?.modelId}</span>
         <span className="dmh-muted">{diff.online ? t('diff.online', { time: fmtTime(diff.fetchedAt, t) }) : null}</span>
       </div>
       {diff.online ? null : <Banner kind="warn">{t('diff.stale', { time: fmtTime(diff.fetchedAt, t), reason: diff.staleReason ?? '' })}</Banner>}
@@ -206,14 +220,16 @@ export function DiffPanel(props: DiffPanelProps): ReactElement {
       {group(t('diff.candidates', { count: diff.candidates.length }), diff.candidates, true, false)}
       {group(t('diff.updates', { count: diff.updates.length }), diff.updates, true, true)}
       {group(t('diff.conflicts', { count: diff.conflicts.length }), diff.conflicts, true, true, t('diff.conflictHint'))}
-      {group(t('diff.removed', { count: diff.removed.length }), diff.removed, true, false, t('diff.removedHint'))}
+      {group(t(diff.catalog?.access === 'go-account' ? 'sync.invisible' : 'diff.removed', { count: diff.removed.length }), diff.removed, true, false, t('diff.removedHint'))}
       {priceRows.length === 0 ? null : (
         <div className="dmh-group">
           <div className="dmh-row"><span className="dmh-sub">{t('diff.priceChanges')}</span></div>
           <ul className="dmh-list">{priceRows}</ul>
+          {diff.priceConfirmation && <button type="button" className="dmh-button" disabled={busy}
+            onClick={() => { void confirmPrices() }}>{t('sync.confirmPrices')}</button>}
         </div>
       )}
-      {diff.added.length + diff.candidates.length + diff.updates.length + diff.conflicts.length + diff.removed.length === 0 && diff.priceChanges.length === 0 ? <div className="dmh-hint">{t('diff.empty')}</div> : null}
+      {diff.added.length + diff.candidates.length + diff.updates.length + diff.conflicts.length + diff.removed.length === 0 && diff.priceChanges.length === 0 ? <div className="dmh-hint">{diff.scope?.discover ? t('sync.noCandidates') : t('diff.empty')}</div> : null}
       {error === undefined ? null : <Banner kind="err">{t('error', { message: error })}</Banner>}
       {message === undefined ? null : <Banner kind="ok">{message}</Banner>}
       <div className="dmh-actions">

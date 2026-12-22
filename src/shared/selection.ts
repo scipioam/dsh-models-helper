@@ -25,13 +25,13 @@ function byId(rows: readonly ModelDiff[]): Map<string, ModelDiff> {
  * unchecked so a hand edit is never overwritten silently.
  */
 export function gapFields(row: ModelDiff): ModelFieldName[] {
-  return row.fields.filter(field => field.old === undefined).map(field => field.field)
+  return row.fields.filter(field => field.old === undefined && !field.protected).map(field => field.field)
 }
 
 /** Default rows for the footer's "apply defaults" action and the agent tool. */
 export function defaultApplySelection(diff: DiffGroups): ApplySelection[] {
   const rows: ApplySelection[] = []
-  for (const row of diff.added) rows.push({ id: row.id, mode: 'add' })
+  for (const row of diff.added) if (row.defaultChecked) rows.push({ id: row.id, mode: 'add' })
   for (const row of diff.updates) {
     const fields = row.fields.map(field => field.field)
     if (fields.length > 0) rows.push({ id: row.id, mode: 'update', fields })
@@ -43,7 +43,7 @@ export function defaultApplySelection(diff: DiffGroups): ApplySelection[] {
   return rows
 }
 
-/** Why a selection cannot be applied to the latest diff. */
+/** Why a selection cannot be applied to the specified plan. */
 export type SelectionProblem =
   | { reason: 'invalid' }
   | { reason: 'unknown-model'; id: string; mode: string }

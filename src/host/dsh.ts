@@ -2,7 +2,7 @@
  * Minimal structural views of the DSH Host services this plugin touches.
  * Declared locally (instead of importing DSH packages) so the bundle has no
  * runtime or type dependency on DSH internals; each shape mirrors the
- * installed 0.2.2-rc.2 contract read through Cordis inspection or source.
+ * installed 0.3.0-rc.4 contract read through Cordis inspection or source.
  */
 
 export interface Logger {
@@ -75,6 +75,8 @@ export interface LlmConfigurableProvider {
 }
 
 export interface LlmService {
+  listProviders?(): { id: string; name: string }[]
+  listModels?(provider: string): Promise<readonly { id: string; name: string }[]>
   listConfigurableProviders(): LlmConfigurableProvider[]
 }
 

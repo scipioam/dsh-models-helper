@@ -57,13 +57,15 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
     else setActionError(errorText(t, result.error))
   }
 
-  const check = async (): Promise<void> => {
+  const [modelId, setModelId] = React.useState('')
+  const check = async (discover = false): Promise<void> => {
     setBusy('check')
     setActionError(undefined)
     setApplied(undefined)
-    const result = await api.call('binding.diff', { route: provider.provider })
+    const result = await api.call('binding.diff', { route: provider.provider, discover, modelId: discover ? undefined : modelId || undefined })
     setBusy(undefined)
     if (result.ok) {
+      void loadPrices(api, true)
       const diff = result.value.results[0]
       if (diff !== undefined) setState({ kind: 'diff', diff })
     } else {
@@ -127,13 +129,18 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
                 {busy === 'plan' ? t('busy') : t('card.clone')}
               </button>
             ) : null}
-            {declared && binding === undefined ? (
+            {route.canBind && binding === undefined ? (
               <button type="button" className="dmh-button dmh-button-primary" disabled={busy !== undefined} onClick={() => { void startBind() }}>
                 {busy === 'bind-options' ? t('busy') : t('card.bind')}
               </button>
             ) : null}
-            {declared && binding !== undefined ? (
+            {binding !== undefined ? (
               <>
+                <select className="dmh-select" aria-label={t('sync.models')} value={modelId} onChange={e => setModelId(e.target.value)}>
+                  <option value="">{t('sync.models')}</option>
+                  {route.modelIds?.map(id => <option key={id} value={id}>{id}</option>)}
+                </select>
+                <button type="button" className="dmh-button" disabled={busy !== undefined} onClick={() => { void check(true) }}>{t('sync.discover')}</button>
                 <button type="button" className="dmh-button dmh-button-primary" disabled={busy !== undefined} onClick={() => { void check() }}>
                   {busy === 'check' ? t('card.checking') : t('card.check')}
                 </button>
@@ -217,6 +224,7 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
 
       {cloneResult === undefined ? null : (
         <div className="dmh-group">
+          {cloneResult.warnings.includes('binding-failed') && <Banner kind="warn">{t('clone.unbound')}</Banner>}
           <Banner kind="ok">{t('clone.done', { routes: cloneResult.routes.join(', ') })}</Banner>
           {cloneResult.keys === undefined ? null : cloneResult.keys.map(key => (
             key.status === 'copied'
@@ -250,7 +258,7 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
             setApplied(message)
             void refreshLists()
           }}
-          onRecheck={() => { void check() }}
+          onRecheck={() => { void check(state.diff?.scope?.discover) }}
         />
       ) : null}
     </div>

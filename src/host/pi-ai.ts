@@ -118,14 +118,16 @@ function providersAllFile(piAiDir: string): { file: string; version: string | un
   return { file, version: manifest.version }
 }
 
-let cached: Promise<TemplateCatalog> | undefined
+let cached = new WeakMap<HostContext, Promise<TemplateCatalog>>()
 
 /**
  * Load the installed pi-ai catalog once per process generation of this
  * plugin. A failure is not cached, so a later call retries.
  */
 export function loadTemplateCatalog(ctx: HostContext): Promise<TemplateCatalog> {
-  cached ??= (async (): Promise<TemplateCatalog> => {
+  const previous = cached.get(ctx)
+  if (previous) return previous
+  const task = (async (): Promise<TemplateCatalog> => {
     const llmDir = locateLlmPiAi(ctx)
     const piDir = locatePiAi(ctx, llmDir)
     const { file, version } = providersAllFile(piDir)
@@ -169,13 +171,14 @@ export function loadTemplateCatalog(ctx: HostContext): Promise<TemplateCatalog> 
       },
     }
   })().catch((error: unknown) => {
-    cached = undefined
+    cached.delete(ctx)
     throw error
   })
-  return cached
+  cached.set(ctx, task)
+  return task
 }
 
 /** Forget the cached catalog (plugin disposal). */
 export function resetTemplateCatalog(): void {
-  cached = undefined
+  cached = new WeakMap()
 }

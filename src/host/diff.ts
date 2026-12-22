@@ -18,6 +18,8 @@ import { deepEqual } from './util.ts'
 
 export interface DiffInput {
   desired: readonly PlannedModel[]
+  /** Includes observed IDs that cannot safely produce a writable plan. */
+  presentIds?: ReadonlySet<string>
   current: readonly RawModel[]
   snapshot: RouteSnapshot | undefined
   locks: readonly string[]
@@ -80,7 +82,7 @@ function updateFields(input: {
     }
     if (deepEqual(next, snap)) continue // hand edit, source unchanged: hidden
     conflicts += 1
-    fields.push({ field, old, new: next, provenance: desired.provenance[field] ?? 'source' })
+    fields.push({ field, protected: true, old, new: next, provenance: desired.provenance[field] ?? 'source' })
   }
   return { fields, conflicts }
 }
@@ -89,7 +91,7 @@ function updateFields(input: {
 export function computeDiff(input: DiffInput): ComputedDiff {
   const locks = new Set(input.locks)
   const currentById = new Map(input.current.map(model => [model.id, model]))
-  const desiredIds = new Set(input.desired.map(model => model.id))
+  const presentIds = input.presentIds ?? new Set(input.desired.map(model => model.id))
   const snapshotModels = input.snapshot?.models
   const diff: ComputedDiff = { added: [], candidates: [], updates: [], conflicts: [], removed: [] }
 
@@ -127,7 +129,7 @@ export function computeDiff(input: DiffInput): ComputedDiff {
   }
 
   for (const current of input.current) {
-    if (desiredIds.has(current.id)) continue
+    if (presentIds.has(current.id)) continue
     diff.removed.push({ id: current.id, kind: 'removed', defaultChecked: false, fields: [] })
   }
   return diff

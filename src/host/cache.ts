@@ -97,6 +97,7 @@ export async function cachedFetch(
       if (meta.etag !== undefined) headers['if-none-match'] = meta.etag
       if (meta.lastModified !== undefined) headers['if-modified-since'] = meta.lastModified
       const response = await fetch(url, {
+        redirect: 'error',
         headers,
         signal: AbortSignal.any([AbortSignal.timeout(60_000), ...signal ? [signal] : []]),
       })
@@ -108,6 +109,11 @@ export async function cachedFetch(
       }
       if (!response.ok) throw new Error(`GET ${url} failed: HTTP ${response.status}`)
       const text = await response.text()
+      signal?.throwIfAborted()
+      if (response.status !== 200 || /rel="?next/i.test(response.headers.get('link') ?? '')) throw new Error('incomplete')
+      if (/no-store/i.test(response.headers.get('cache-control') ?? '')) {
+        return { text, fetchedAt: Date.now(), online: true }
+      }
       await mkdir(dirname(file), { recursive: true })
       const temp = `${file}.${process.pid}.tmp`
       await writeFile(temp, text, 'utf8')
@@ -122,10 +128,11 @@ export async function cachedFetch(
       })
       return { text, fetchedAt: now, online: true }
     } catch (error) {
+      signal?.throwIfAborted()
       const reason = error instanceof Error ? error.message : String(error)
       const cached = await readCachedBody(file)
       if (cached === undefined) throw error
-      await writeMeta(file, { ...meta, checkedAt: Date.now(), lastError: reason })
+      await writeMeta(file, { ...meta, lastError: reason })
       // Prefer a stale copy over no answer; the caller shows its age.
       return { ...cached, online: false, staleReason: reason }
     }

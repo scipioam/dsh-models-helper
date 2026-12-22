@@ -10,6 +10,10 @@ import type { HostContext } from './dsh.ts'
 import { resetTemplateCatalog } from './pi-ai.ts'
 import { usageTotalsProjection, usageTurnsProjection } from './usage.ts'
 import { pricesList, setPriceOverride } from './prices.ts'
+import { groupsList, editGroups, previewKeys, replaceKeys } from './groups.ts'
+import { applyPlans, catalogList, clearPlans, confirmPrices } from './updates.ts'
+import { history, undo } from './journal.ts'
+import { startScheduler } from './scheduler.ts'
 import { registerRpc } from './rpc.ts'
 import { registerAgentTools } from './tools.ts'
 import {
@@ -36,6 +40,8 @@ export const name = 'dsh-models-helper'
  * Model-field and price snapshots live in the data directory instead.
  */
 export const Config = Schema.object({
+  sync: Schema.dict(Schema.any()).default({}).volatile()
+    .description('Confirmed account groups, catalog permissions and opt-in update policies.'),
   bindings: Schema.dict(Schema.any()).default({}).volatile()
     .description('Custom pi-ai routes bound to a metadata source, keyed by route id.'),
   priceOverrides: Schema.dict(Schema.dict(Schema.any())).default({}).volatile()
@@ -43,7 +49,9 @@ export const Config = Schema.object({
 })
 
 export function apply(ctx: HostContext): void {
-  ctx.effect(() => () => { resetTemplateCatalog() }, 'models-helper: template cache')
+  ctx.effect(() => () => { resetTemplateCatalog(); clearPlans(ctx) }, 'models-helper: template cache')
+  const scheduler = startScheduler(ctx)
+  ctx.effect(() => scheduler.dispose, 'models-helper: scheduled updates')
   ctx.inject(['connection'], (scoped) => {
     const connection = scoped.get('connection')
     if (connection === undefined) return
@@ -56,12 +64,27 @@ export function apply(ctx: HostContext): void {
       'clone.apply': args => cloneApply(ctx, args),
       'bind.options': args => bindOptions(ctx, args),
       'binding.bind': args => bindingBind(ctx, args),
-      'binding.diff': args => bindingDiff(ctx, args),
+      'binding.diff': (args, signal) => bindingDiff(ctx, args, 'ui', signal),
+      'groups.list': () => groupsList(ctx),
+      'catalog.list': args => catalogList(ctx, args),
+      'credentials.preview': args => previewKeys(ctx, args),
+      'credentials.replace': args => { scheduler.cancel(); return replaceKeys(ctx, args) },
+      'updates.confirmPrices': args => confirmPrices(ctx, args),
+      'updates.apply': args => applyPlans(ctx, args),
+      'updates.history': () => history(ctx),
+      'updates.undo': args => undo(ctx, args),
+      'groups.save': args => { scheduler.cancel(); return editGroups(ctx, { method: 'groups.save', args }) },
+      'groups.migrate': args => editGroups(ctx, { method: 'groups.migrate', args }),
+      'groups.policy': args => { scheduler.cancel(); return editGroups(ctx, { method: 'groups.policy', args }) },
+      'groups.authorize': args => { scheduler.cancel(); return editGroups(ctx, { method: 'groups.authorize', args }) },
+      'groups.ignore': args => { scheduler.cancel(); return editGroups(ctx, { method: 'groups.ignore', args }) },
+      'groups.map': args => editGroups(ctx, { method: 'groups.map', args }),
+      'sync.configure': args => { scheduler.cancel(); return editGroups(ctx, { method: 'sync.configure', args }) },
       'binding.apply': args => bindingApply(ctx, args),
-      'binding.lock': args => bindingLock(ctx, args),
+      'binding.lock': args => { scheduler.cancel(); return bindingLock(ctx, args) },
       'binding.setAutoInclude': args => bindingSetAutoInclude(ctx, args),
-      'binding.unbind': args => bindingUnbind(ctx, args),
-      'route.separateKey': args => separateKey(ctx, args),
+      'binding.unbind': args => { scheduler.cancel(); return bindingUnbind(ctx, args) },
+      'route.separateKey': args => { scheduler.cancel(); return separateKey(ctx, args) },
       'defaultModel.use': args => useDefaultModel(ctx, args),
       'prices.list': () => pricesList(ctx),
       'prices.setOverride': args => setPriceOverride(ctx, args),
@@ -72,7 +95,7 @@ export function apply(ctx: HostContext): void {
   // approval gate for the writing tool. Optional injection keeps the plugin
   // loadable on compositions without the tool registry.
   ctx.inject(['tools'], (scoped) => {
-    const dispose = registerAgentTools(scoped)
+    const dispose = registerAgentTools(scoped, ctx)
     scoped.effect(() => dispose, 'models-helper: agent tools')
   })
   // M2: per-turn/per-route token usage for the conversation slots. Registered

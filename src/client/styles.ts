@@ -39,6 +39,7 @@ export const CSS = `
 .dmh-button-primary { border-color: var(--dsw-alias-brand-primary); color: var(--dsw-alias-brand-primary); }
 .dmh-button-danger { color: var(--dsw-alias-state-error-primary); }
 .dmh-input, .dmh-select {
+  max-width: 100%;
   box-sizing: border-box;
   padding: 2px 6px; border-radius: 5px;
   border: 1px solid var(--dsw-alias-border-l2);
@@ -48,7 +49,7 @@ export const CSS = `
 }
 .dmh-input:focus-visible, .dmh-select:focus-visible, .dmh-link:focus-visible, .dmh-lock:focus-visible, .dmh-cost-button:focus-visible, .dmh-check input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
 .dmh-list { margin: 6px 0 0; padding: 0; list-style: none; }
-.dmh-list li { display: flex; gap: 8px; padding: 2px 0; align-items: baseline; }
+.dmh-list li { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0; align-items: baseline; }
 .dmh-scroll { max-height: 260px; overflow-y: auto; }
 .dmh-ok { color: var(--dsw-alias-state-success-primary); flex: none; }
 .dmh-fail { color: var(--dsw-alias-state-error-primary); flex: none; }

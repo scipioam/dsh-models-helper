@@ -22,8 +22,7 @@ export class RpcError extends Error {
 
 function failure(error: unknown): RpcFailure {
   if (error instanceof RpcError) return { code: error.code, message: error.message, details: error.details }
-  const message = error instanceof Error ? error.message : String(error)
-  return { code: 'models-helper/internal', message, details: {} }
+  return { code: 'models-helper/internal', message: 'Host operation failed', details: {} }
 }
 
 function respond(rpcId: string, result: unknown): Response {
@@ -64,7 +63,7 @@ export function registerRpc(connection: HostConnection, handlers: RpcHandlers, l
         const value = await handler(args, request.signal)
         return respond(rpcId, { ok: true, value: value ?? null })
       } catch (error) {
-        if (!(error instanceof RpcError)) logger.warn('models-helper: %s failed: %s', method, error instanceof Error ? error.stack ?? error.message : String(error))
+        if (!(error instanceof RpcError)) logger.warn('models-helper: %s failed', method)
         return respond(rpcId, { ok: false, error: failure(error) })
       }
     },

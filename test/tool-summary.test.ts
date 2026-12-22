@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { expectLossless } from './lossless.ts'
 import type { BindingDiff, DiffResult, HelperStatus } from '../src/shared/rpc.ts'
 import { compactValue, countSelection, summaryOfCheck, summaryOfStatus } from '../src/host/tool-summary.ts'
 
@@ -142,5 +143,61 @@ describe('countSelection', () => {
       { id: 'b', mode: 'update', fields: ['name', 'maxTokens'] },
       { id: 'c', mode: 'remove' },
     ])).toEqual({ add: 1, update: 1, remove: 1, fields: 2 })
+  })
+})
+
+describe('M4-R11 lossless summaries', () => {
+  it('omits absent plans and empty optional reasons across failed and mixed routes', () => {
+    const failure = bindingDiff('failed', { error: 'incomplete', staleReason: '', warning: undefined })
+    for (const results of [[failure], [bindingDiff('ok', { planId: 'p' }), failure], [bindingDiff('no-plan')]]) {
+      const summary = summaryOfCheck({ results })
+      expectLossless(summary)
+      expect(summary.results.at(-1)).not.toHaveProperty('planId')
+      expect(summary.results.at(-1)).not.toHaveProperty('staleReason')
+    }
+  })
+
+  it('bounds and sanitizes source diagnostics without serializing raw metadata', () => {
+    const catalog = {
+      access: 'binding' as const, sourceScope: 'scope', provider: 'openrouter', source: { kind: 'openrouter' as const },
+      endpoint: 'https://example.test/?key=sensitive', attemptedAt: '', online: true, complete: false,
+      issues: Array.from({ length: 70 }, (_, i) => ({
+        modelId: i ? 'model-' + i : 'https://invalid.test/?key=sensitive', reason: 'source-conflict' as const,
+      })),
+    }
+    const summary = summaryOfCheck({ results: [bindingDiff('bad', { error: 'source-conflict', catalog })] })
+    expectLossless(summary)
+    expect(JSON.stringify(summary)).not.toContain('sensitive')
+    expect(JSON.stringify(summary)).toContain('model-1')
+    expect(JSON.stringify(summary)).not.toContain('model-69')
+    expect(summary.results[0]?.truncated).toHaveProperty('issues')
+  })
+
+  it('handles truncated results, absent prices and nested optional values', () => {
+    const row = bindingDiff('ok', {
+      planId: 'p', priceChanges: Array.from({ length: 11 }, (_, i) => ({
+        id: String(i), overridden: false, new: i ? { input: 2, output: 3, cacheRead: undefined } : undefined,
+      })),
+      added: [{ id: 'add', kind: 'added', defaultChecked: true, fields: [
+        { field: 'compat', new: { supported: true, absent: undefined }, provenance: 'template' },
+      ] }],
+    })
+    const summary = summaryOfCheck({ results: Array(21).fill(row) })
+    expectLossless(summary)
+    expect(summary.results[0]?.priceChanges[0]).toMatchObject({ old: { truncated: false }, new: { truncated: false } })
+    expect(summary.results[0]?.truncated).toEqual({ priceChanges: 1 })
+    expect(summary.truncated).toEqual({ results: 1 })
+  })
+
+  it('keeps status with a missing template, optional default effort and cache errors lossless', () => {
+    const base = status(120, 120)
+    base.defaultSelection = { provider: 'a', model: 'm', reasoningEffort: undefined }
+    base.template = { error: 'missing' }
+    base.cache.modelsDev.staleReason = ''
+    base.cache.openrouter.staleReason = 'GET https://invalid.test/?key=sensitive failed: HTTP 401'
+    const summary = summaryOfStatus(base)
+    expectLossless(summary)
+    expect(JSON.stringify(summary)).not.toContain('sensitive')
+    expect(summary.cache.openrouter.staleReason).toContain('401')
   })
 })

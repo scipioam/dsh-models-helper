@@ -12,7 +12,7 @@ export const LLM_PI_AI_NS = 'llm-pi-ai'
 /**
  * Compat fields a custom route may set, per protocol.
  *
- * Mirrors `*_COMPAT_GATE` in the installed llm-pi-ai `src/catalog.ts` (0.2.2-rc.2):
+ * Mirrors `*_COMPAT_GATE` in the installed llm-pi-ai `src/catalog.ts` (0.3.0-rc.4):
  * every other field is *withheld* and rejected on a hand-declared route. Kept
  * as a hardcoded set because that source file is TypeScript inside another
  * package and cannot be imported; re-check it after a DSH upgrade.
@@ -27,6 +27,8 @@ export const OFFERED_COMPAT: Readonly<Record<Protocol, readonly string[]>> = {
     'maxTokensField',
     'requiresToolResultName',
     'requiresAssistantAfterToolResult',
+    'requiresNonNullAssistantContent',
+    'requiresToolsWithToolHistory',
     'requiresThinkingAsText',
     'requiresReasoningContentOnAssistantMessages',
     'thinkingFormat',
@@ -37,12 +39,14 @@ export const OFFERED_COMPAT: Readonly<Record<Protocol, readonly string[]>> = {
     'vllmPriority',
     'supportsStrictMode',
     'cacheControlFormat',
+    'promptCacheKeyMode',
     'supportsLongCacheRetention',
   ],
   'openai-responses': [
     'supportsDeveloperRole',
     'supportsMaxOutputTokens',
     'supportsStrictMode',
+    'promptCacheKeyMode',
     'supportsLongCacheRetention',
   ],
   'anthropic-messages': [
@@ -53,8 +57,11 @@ export const OFFERED_COMPAT: Readonly<Record<Protocol, readonly string[]>> = {
     'forceAdaptiveThinking',
     'allowEmptySignature',
     'supportsStrictTools',
+    'supportsMessageThreads',
+    'supportsMidConvoSystemMessages',
+    'supportsMidConvoToolChanges',
   ],
-  'google-generative-ai': [],
+  'google-generative-ai': ['supportsStrictMode'],
 }
 
 /** Thinking levels pi-ai understands, in display order. */
@@ -129,6 +136,8 @@ export function definedFields(fields: ModelFields, only?: readonly ModelFieldNam
 
 /** A stored binding: one custom route ↔ one metadata source + template + group. */
 export interface Binding {
+  /** Fresh for each bind. Existing M3/M4 bindings keep their original identity. */
+  instanceId?: string
   route: string
   source: SourceRef
   template: string
@@ -145,6 +154,7 @@ export interface Binding {
 
 /** Snapshot of the fields the plugin last wrote (or confirmed) per model. */
 export interface RouteSnapshot {
+  identity?: string
   at: string
   models: Record<string, Partial<ModelFields>>
 }
@@ -155,6 +165,8 @@ export interface SnapshotFile {
 
 /** Source prices captured at clone/check time. Read-only for the UI. */
 export interface RoutePrices {
+  /** Original fetch times for M3 prices filling gaps in a newer snapshot. */
+  legacyAt?: Record<string, string>
   /** When these prices were actually fetched (fallback: cache time). */
   fetchedAt: string
   online: boolean
