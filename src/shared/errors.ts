@@ -10,6 +10,7 @@ export const RPC_ERROR_CODES = [
   'models-helper/empty-route',
   'models-helper/internal',
   'models-helper/key-copy-failed',
+  'models-helper/key-copy-partial',
   'models-helper/key-missing',
   'models-helper/no-groups',
   'models-helper/no-selection',

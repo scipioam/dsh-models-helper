@@ -16,6 +16,14 @@ export interface PriceTableState {
 let current: PriceTableState = { status: 'idle' }
 const listeners = new Set<() => void>()
 let inflight: Promise<void> | undefined
+let generation = 0
+
+export function resetPrices(api?: HelperApi) {
+  generation++
+  inflight = undefined
+  publish({ status: 'idle' })
+  if (api && listeners.size) void loadPrices(api)
+}
 
 function publish(next: PriceTableState): void {
   current = next
@@ -33,21 +41,24 @@ export function subscribePriceTable(listener: () => void): () => void {
 
 /**
  * Fetch the table once; `force` re-reads after an override write or a binding
- * change. Concurrent callers share one in-flight request.
+ * change. Ordinary callers share the latest read. A post-write refresh must
+ * supersede an older read, even when it has not finished yet.
  */
 export async function loadPrices(api: HelperApi, force = false): Promise<void> {
-  if (inflight !== undefined) return inflight
+  if (!force && inflight !== undefined) return inflight
   if (!force && (current.status === 'ready' || current.status === 'loading')) return
+  const ticket = ++generation
   publish({ ...current, status: 'loading' })
-  inflight = (async () => {
+  const work = inflight = (async () => {
     const result = await api.call('prices.list', {})
+    if (ticket !== generation) return
     if (result.ok) publish({ status: 'ready', table: result.value })
     else publish({ status: 'error', error: result.error })
   })()
   try {
-    await inflight
+    await work
   } finally {
-    inflight = undefined
+    if (inflight === work) inflight = undefined
   }
 }
 

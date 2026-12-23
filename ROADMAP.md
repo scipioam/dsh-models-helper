@@ -12,8 +12,8 @@
 | **M3** | 智能体工具、打磨与发布 | 🟡 M3.0–M3.4 已完成（2026-11-18）；M3.5 暂缓 |
 | 交互基线 | [离线原型](prototype/models-helper.html) · [试用清单](docs/v2/README.md) | 已确认（2026-12-21），非正式实现 |
 | **M4** | [供应商与更新引擎](docs/v2/M4.md) · [实施计划](docs/v2/implementation/M4.md) | ✅ 用户确认完成（2026-12-23） · [交接记录](docs/v2/implementation/M4-review.md) |
-| **M5** | [页面与选模](docs/v2/M5.md) · [实施计划](docs/v2/implementation/M5.md) | 已从 `work/m4@d214fdf` 创建 `work/m5`，功能待开发 |
-| **M6** | [发现、诊断与运行表现](docs/v2/M6.md) · [实施计划](docs/v2/implementation/M6.md) | 等待 M5 审核通过 |
+| **M5** | [页面与选模](docs/v2/M5.md) · [实施计划](docs/v2/implementation/M5.md) | ✅ 用户确认复核通过（2026-12-23） · [交接记录](docs/v2/implementation/M5-review.md) |
+| **M6** | [发现、诊断与运行表现](docs/v2/M6.md) · [实施计划](docs/v2/implementation/M6.md) | 从 `work/m5` 接续，`work/m6` 待开发 |
 | **M7** | [美元等价费用与比价](docs/v2/M7.md) · [实施计划](docs/v2/implementation/M7.md) | 等待 M6 审核通过 |
 
 M0–M3 验证基线：DSH 0.2.2-rc.2。新版设计参考运行中的 DSH 0.3.0-rc.4；只读接口核对不等于完成兼容性验证。

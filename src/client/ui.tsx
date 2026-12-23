@@ -28,17 +28,29 @@ interface StatusState {
 let statusState: StatusState = { busy: false }
 const statusListeners = new Set<() => void>()
 let statusInflight: Promise<void> | undefined
+let generation = 0
+
+export function resetStatus(api?: HelperApi) {
+  generation++
+  statusInflight = undefined
+  publishStatus({ busy: false })
+  if (api && statusListeners.size) void loadStatus(api)
+}
 
 function publishStatus(next: StatusState): void {
   statusState = next
   for (const listener of statusListeners) listener()
 }
 
-async function loadStatus(api: HelperApi): Promise<void> {
-  if (statusInflight !== undefined) return statusInflight
+export function statusSnapshot() { return statusState }
+
+export async function loadStatus(api: HelperApi, force = false): Promise<void> {
+  if (!force && statusInflight !== undefined) return statusInflight
+  const ticket = ++generation
   publishStatus({ ...statusState, busy: true })
   const work = (async () => {
     const result = await api.call('helper.status', {})
+    if (ticket !== generation) return
     if (result.ok) publishStatus({ status: result.value, busy: false })
     else publishStatus({ ...statusState, error: result.error, busy: false })
   })()
@@ -46,12 +58,12 @@ async function loadStatus(api: HelperApi): Promise<void> {
   try {
     await work
   } finally {
-    statusInflight = undefined
+    if (work === statusInflight) statusInflight = undefined
   }
 }
 
 export function useStatus(api: HelperApi): { status?: HelperStatus; error?: RpcFailure; reload: () => Promise<void>; busy: boolean } {
-  const [snapshot, setSnapshot] = React.useState<StatusState>(statusState)
+  const [snapshot, setSnapshot] = React.useState<StatusState>(statusSnapshot)
   React.useEffect(() => {
     const listener = (): void => setSnapshot(statusState)
     statusListeners.add(listener)
@@ -61,7 +73,7 @@ export function useStatus(api: HelperApi): { status?: HelperStatus; error?: RpcF
     }
     return () => { statusListeners.delete(listener) }
   }, [api])
-  return { status: snapshot.status, error: snapshot.error, busy: snapshot.busy, reload: () => loadStatus(api) }
+  return { status: snapshot.status, error: snapshot.error, busy: snapshot.busy, reload: () => loadStatus(api, true) }
 }
 
 export function Banner({ kind, children }: { kind: 'ok' | 'warn' | 'err'; children: ReactNode }): ReactElement {

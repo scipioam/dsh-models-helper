@@ -7,7 +7,8 @@ export interface FakeHostState {
   priceOverrides: Record<string, Record<string, unknown>>
   credentials: Map<string, string>
   sync: Record<string, unknown>
-  revision: number
+  llmRevision: number
+  helperRevision: number
   mutateCalls: { ns: string; ops: readonly SettingsPathOp[] }[]
   mutateAttempts: number
 }
@@ -57,7 +58,8 @@ export function makeHost(options: FakeHostOptions): { ctx: HostContext; state: F
     priceOverrides: clone(options.priceOverrides ?? {}),
     credentials: new Map(Object.entries(options.credentials ?? {})),
     sync: {},
-    revision: 1,
+    llmRevision: 1,
+    helperRevision: 1,
     mutateCalls: [],
     mutateAttempts: 0,
   }
@@ -70,31 +72,34 @@ export function makeHost(options: FakeHostOptions): { ctx: HostContext; state: F
     const current = rows()
     const value = ns === 'llm-pi-ai' ? current.llm : ns === 'models-helper' ? current.helper : undefined
     if (value === undefined) return undefined
-    return { ns, schema: {}, value: clone(value), user: clone(value), revision: state.revision }
+    const revision = ns === 'llm-pi-ai' ? state.llmRevision : state.helperRevision
+    return { ns, schema: {}, value: clone(value), user: clone(value), revision }
   }
   const settings = {
     describe: () => [descriptor('llm-pi-ai'), descriptor('models-helper')].filter((row): row is SettingsDescriptor => row !== undefined),
     mutate: async (ns: string, ops: readonly SettingsPathOp[], expectedRevision?: number): Promise<void> => {
       state.mutateAttempts += 1
+      if (ns !== 'llm-pi-ai' && ns !== 'models-helper') throw new Error(`unknown namespace ${ns}`)
+      const counter = ns === 'llm-pi-ai' ? 'llmRevision' : 'helperRevision'
       if (pendingConflicts > 0) {
         pendingConflicts -= 1
-        state.revision += 1
+        state[counter] += 1
         throw new Error('settings: the section changed since it was read')
       }
-      if (expectedRevision !== undefined && expectedRevision !== state.revision) {
+      if (expectedRevision !== undefined && expectedRevision !== state[counter]) {
         throw new Error('settings: the section changed since it was read')
       }
-      if (ns !== 'llm-pi-ai' && ns !== 'models-helper') throw new Error(`unknown namespace ${ns}`)
       state.mutateCalls.push({ ns, ops })
       const target = ns === 'llm-pi-ai'
         ? { providers: state.providers } as Record<string, unknown>
         : { bindings: state.bindings, priceOverrides: state.priceOverrides, sync: state.sync } as Record<string, unknown>
+      const before = JSON.stringify(target)
       for (const op of ops) {
         if (op.op === 'set') setPath(target, op.path, op.value)
         else unsetPath(target, op.path)
       }
       if (ns === 'models-helper') state.sync = target['sync'] as Record<string, unknown>
-      state.revision += 1
+      if (JSON.stringify(target) !== before) state[counter] += 1
     },
   }
   const llm = {

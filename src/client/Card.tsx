@@ -1,8 +1,4 @@
-/**
- * Provider-card panel: one component registered for every `llm-pi-ai` card.
- * Built-in routes offer cloning; custom routes offer binding or update checks.
- * Wizards render inline (no host modal slot needed).
- */
+/** Native card is a shortcut. Route-specific setup lives under Advanced. */
 import type { ReactElement } from 'react'
 import { React } from './runtime.ts'
 import type { HelperApi } from './api.ts'
@@ -11,26 +7,40 @@ import type { BindOptions, BindingDiff, CloneApplyResult, ClonePlan, SourceRef }
 import { deriveKeyRef } from '../shared/rpc.ts'
 import { errorText } from './errors.ts'
 import { Banner, fmtTime, sourceLabel, Styles, useStatus } from './ui.tsx'
-import { DiffPanel } from './DiffPanel.tsx'
+import { Manage } from './Footer.tsx'
 import { BindPanel, CloneWizard } from './Wizards.tsx'
 import { PriceTable } from './Prices.tsx'
 import { loadPrices } from './prices.ts'
 
 interface CardState {
-  kind: 'none' | 'clone' | 'bind' | 'diff'
+  kind: 'none' | 'clone' | 'bind'
   clone?: ClonePlan
   bind?: BindOptions
-  diff?: BindingDiff
 }
 
-export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactElement {
+export function Card(props: ProviderCardOwnerProps & { api: HelperApi; open: (route?: string) => boolean }): ReactElement {
+  const { t, api, provider } = props
+  const { status } = useStatus(api)
+  const route = status?.routes.find(r => r.id === provider.provider)
+  return <div className="dmh-panel" data-dmh-card={provider.provider}>
+    <Styles />
+    <div className="dmh-row dmh-spread">
+      <span className="dmh-muted">{t('title')} · {route?.binding ? sourceLabel(t, route.binding.source) : t('app.unmanaged')}</span>
+      <Manage {...props} route={provider.provider} />
+    </div>
+    {!!route?.sharedKeyWith?.length && <Banner kind="warn">{t(route.declared ? 'card.sharedKeyWarn' : 'card.deleteKeyWarn',
+      { key: route.apiKeyEnv ?? '?', others: route.sharedKeyWith.join(', ') })}</Banner>}
+  </div>
+}
+
+export function RouteControls(props: { provider: Pick<ProviderCardOwnerProps['provider'], 'provider' | 'declared' | 'displayName'>
+  version: { revision: number; llmRevision: number }; t: Translate; api: HelperApi; onBound: (diff: BindingDiff) => void; changed: () => Promise<void> }): ReactElement {
   const { provider, t, api } = props
   const { status, error, reload, busy: statusBusy } = useStatus(api)
   const [state, setState] = React.useState<CardState>({ kind: 'none' })
   const [busy, setBusy] = React.useState<string | undefined>(undefined)
   const [actionError, setActionError] = React.useState<string | undefined>(undefined)
   const [cloneResult, setCloneResult] = React.useState<CloneApplyResult | undefined>(undefined)
-  const [applied, setApplied] = React.useState<string | undefined>(undefined)
   const [keyMessage, setKeyMessage] = React.useState<string | undefined>(undefined)
   const [confirmUnbind, setConfirmUnbind] = React.useState(false)
 
@@ -57,25 +67,9 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
     else setActionError(errorText(t, result.error))
   }
 
-  const [modelId, setModelId] = React.useState('')
-  const check = async (discover = false): Promise<void> => {
-    setBusy('check')
-    setActionError(undefined)
-    setApplied(undefined)
-    const result = await api.call('binding.diff', { route: provider.provider, discover, modelId: discover ? undefined : modelId || undefined })
-    setBusy(undefined)
-    if (result.ok) {
-      void loadPrices(api, true)
-      const diff = result.value.results[0]
-      if (diff !== undefined) setState({ kind: 'diff', diff })
-    } else {
-      setActionError(errorText(t, result.error))
-    }
-  }
-
   const unbind = async (): Promise<void> => {
     setBusy('unbind')
-    const result = await api.call('binding.unbind', { route: provider.provider })
+    const result = await api.call('binding.unbind', { ...props.version, route: provider.provider })
     setBusy(undefined)
     setConfirmUnbind(false)
     if (!result.ok) {
@@ -83,7 +77,7 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
       return
     }
     setState({ kind: 'none' })
-    await reload()
+    await refreshLists()
   }
 
   // Repairs clones made before clone created its own credential reference:
@@ -92,11 +86,11 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
     setBusy('split')
     setActionError(undefined)
     setKeyMessage(undefined)
-    const result = await api.call('route.separateKey', { route: provider.provider })
+    const result = await api.call('route.separateKey', { ...props.version, route: provider.provider })
     setBusy(undefined)
     if (result.ok) {
       setKeyMessage(t('card.splitKeyDone', { ref: result.value.ref }))
-      await reload()
+      await refreshLists()
     } else {
       setActionError(errorText(t, result.error))
     }
@@ -105,13 +99,13 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
   const setAutoInclude = async (next: boolean): Promise<void> => {
     setBusy('auto-include')
     setActionError(undefined)
-    const result = await api.call('binding.setAutoInclude', { route: provider.provider, autoIncludeNew: next })
+    const result = await api.call('binding.setAutoInclude', { ...props.version, route: provider.provider, autoIncludeNew: next })
     setBusy(undefined)
-    if (result.ok) await reload()
+    if (result.ok) await refreshLists()
     else setActionError(errorText(t, result.error))
   }
 
-  const refreshLists = async (): Promise<void> => { await reload(); await loadPrices(api, true) }
+  const refreshLists = async (): Promise<void> => { await props.changed(); await loadPrices(api, true) }
 
   return (
     <div className="dmh-panel" data-dmh-card={provider.provider}>
@@ -136,14 +130,6 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
             ) : null}
             {binding !== undefined ? (
               <>
-                <select className="dmh-select" aria-label={t('sync.models')} value={modelId} onChange={e => setModelId(e.target.value)}>
-                  <option value="">{t('sync.models')}</option>
-                  {route.modelIds?.map(id => <option key={id} value={id}>{id}</option>)}
-                </select>
-                <button type="button" className="dmh-button" disabled={busy !== undefined} onClick={() => { void check(true) }}>{t('sync.discover')}</button>
-                <button type="button" className="dmh-button dmh-button-primary" disabled={busy !== undefined} onClick={() => { void check() }}>
-                  {busy === 'check' ? t('card.checking') : t('card.check')}
-                </button>
                 <button type="button" className="dmh-button dmh-button-danger" disabled={busy !== undefined} onClick={() => setConfirmUnbind(true)}>
                   {t('card.unbind')}
                 </button>
@@ -202,9 +188,10 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
         </div>
       ) : null}
 
-      {declared ? <PriceTable route={provider.provider} api={api} t={t} /> : null}
-
-      {applied === undefined ? null : <Banner kind="ok">{applied}</Banner>}
+      <details><summary>{t('app.customPrice')}</summary>
+        <p className="dmh-hint">{t('app.customHint')}</p>
+        <PriceTable route={provider.provider} api={api} t={t} onChanged={props.changed} />
+      </details>
 
       {state.kind === 'clone' && state.clone !== undefined ? (
         <CloneWizard
@@ -242,25 +229,13 @@ export function Card(props: ProviderCardOwnerProps & { api: HelperApi }): ReactE
           t={t}
           onCancel={() => setState({ kind: 'none' })}
           onBound={(diff) => {
-            setState({ kind: 'diff', diff })
+            setState({ kind: 'none' })
+            props.onBound(diff)
             void refreshLists()
           }}
         />
       ) : null}
 
-      {state.kind === 'diff' && state.diff !== undefined ? (
-        <DiffPanel
-          route={state.diff.route}
-          diff={state.diff}
-          api={api}
-          t={t}
-          onApplied={(message) => {
-            setApplied(message)
-            void refreshLists()
-          }}
-          onRecheck={() => { void check(state.diff?.scope?.discover) }}
-        />
-      ) : null}
     </div>
   )
 }

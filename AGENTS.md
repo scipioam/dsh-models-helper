@@ -4,9 +4,9 @@
 
 > 如果仓库根目录有 `LOCAL.md`，那是当前机器的本地说明（不入库），记录了本机路径、资源限制和环境特殊情况，请一并阅读。
 
-## 1. 当前实现基线（M4）
+## 1. 当前实现基线（M5）
 
-用户已于 2026-12-23 确认 M4 完成。供应商分组、目录、更新计划、撤销与调度的代码入口见 [M4 交接记录](docs/v2/implementation/M4-review.md)。M5 从 `work/m4@d214fdf` 开始，跨机器交接使用 `work/m5`。
+用户已于 2026-12-23 确认 M5 复核通过。页面、选模、更新中心及兼容限制见 [M5 交接记录](docs/v2/implementation/M5-review.md)，供应商分组、目录、更新计划、撤销与调度见 [M4 交接记录](docs/v2/implementation/M4-review.md)。M6 从已通过复核的 `work/m5` 接续，交接分支为 `work/m6`。
 
 项目是一个 DSH **bundle**，包含 Host 插件和 Web Client 插件。M1–M3 从 models.dev / OpenRouter 拉取模型元数据，结合 DSH 自带的 pi-ai 模型目录（作为 compat 与推理档位的模板），生成或更新 `llm-pi-ai` 中的自定义供应商配置，并依据会话用量估算花费。**M3.0–M3.4 已完成（2026-11-18）**，包括 M1 的克隆/绑定/检查更新/字段锁/默认模型切换、M2 的本地价格表与每轮/会话花费、M3 的三个智能体工具（状态/检查/审批后应用）、界面与本地化打磨、图标与详情页。M3.5 发布按用户要求暂缓。M0 探针与 `probe-results/` 已清理。
 
@@ -75,7 +75,7 @@ src/client/
   index.tsx             Client 入口：window.__ModuleLoader__.load({ id, factory })，注册 locale 与 slot
   Card.tsx              供应商卡片面板：按内置 / 已绑定 / 未绑定渲染克隆、绑定、检查更新
   Wizards.tsx           克隆向导与绑定面板（内联展开，不用宿主弹层）
-  DiffPanel.tsx         差异面板：分组、字段级勾选、锁定、价格变化只读
+  Updates.tsx           M5 更新中心接替旧 DiffPanel 和 Sync，负责审核、勾选、锁定、应用和撤销
   Footer.tsx            页脚：绑定汇总、全部检查更新、来源缓存状态与刷新
   ui.tsx                useStatus、时间/字段格式化、徽标与横幅
   runtime.ts            React live binding
@@ -131,7 +131,7 @@ docs/preview.svg       详情页配图（640×300，无文字）
 | `conversation.chat.turnTail`（list，id=`dsh-models-helper-turn-cost`） | 每轮花费；owner 给 `turn`，标准 props 含 `useProjection` / `sessionId` / `useSessions` |
 | `conversation.session.header.utilities`（list，id=`dsh-models-helper-session-cost`） | 会话累计（含子智能体）；点开按模型分项，弹层按锚点 `position: fixed` |
 | `useProjection(key)` | 读取本会话的客户端可见投影值（baseline + `session/projection` 推送），未知 key 返回 `undefined` |
-| `useSessions()` → `{ byId }` | 会话列表快照；`byId[*].parentId` / `projectionValues` 用于子智能体聚合 |
+| `useSessions(s => s.byId)` | M5 目标 rc.4 要求传选择器。`byId[*].parentId` / `projectionValues` 用于子智能体聚合 |
 
 `package.json` 的 `dsh.client.inject` 列出需要先激活的 Client 包（connection、locale、settings-models、ui-conversation、ui-chat），只用于排序激活，不会被 import。
 
@@ -183,7 +183,7 @@ docs/preview.svg       详情页配图（640×300，无文字）
 13. **快照不等于目录**。M3 通过路由快照判断手动删除；整表重建可能丢失删除证据或吸收手改。M4 分开维护已见 ID、删除记录与字段归属，只更新实际成功写入的字段。无归属的既有值不当作可覆盖值。
 14. **`autoIncludeNew` 是 M3 的勾选偏好**，不是后台联网、导入整个目录或自动写入的授权。M4 首次建立完整基线，已有候选归入发现，不充当新上线提醒。
 15. **会话投影必须用可选注入注册**：`ctx.inject(['sessionProjections'], scoped => registry.register(def))`，缺失注册表的组合（CLI 等）不能因此加载失败。`stateSchema` / `wire.viewSchema` 只需要 `{ parse }`（注册表内部按 `ZodType` 擦除后调用 `.parse`），不必引入 zod；`stateVersion` 在状态字段或折叠语义变化时递增；`state` 必须是纯 JSON。`wire.summary` 默认 true（随会话列表的每一行下发），每轮明细必须显式 `summary: false`，否则列表要携带每个会话的全部轮次。
-16. **`useProjection` 是 slot 的标准 prop，不要自己订阅 `session/event`**：Client 不折叠会话日志；未知 key 返回 `undefined`（能力未挂载或尚无 baseline）。每轮组件用 `turn.turn` 作 key；会话组件用 `useSessions().byId` 的 `parentId` 链找子会话，子会话值来自 summary 投影，缺失时只计入“未就绪”，不要逐个子会话发 RPC。
+16. **`useProjection` 是 slot 的标准 prop，不要自己订阅 `session/event`**：Client 不折叠会话日志；未知 key 返回 `undefined`（能力未挂载或尚无 baseline）。每轮组件用 `turn.turn` 作 key；会话组件按 rc.4 契约用 `useSessions(s => s.byId)` 的 `parentId` 链找子会话，子会话值来自 summary 投影，缺失时只计入“未就绪”，不要逐个子会话发 RPC。
 17. **金额只从本地价格表算**：USD / 1M tokens，按 `input+cacheRead+cacheWrite` 严格大于阈值选档。M3 缺缓存价时回退输入价；M7 按请求选档，只有来源明确这样计费才能回退。缺价不是零；金额不落盘。详见 [M7 计费和占比](docs/v2/M7.md)。
 
 18. **工具注册不需要 import DSH 包**：`ctx.tools.register` 只要求定义对象带 `name`/`description`/`parameters`/`output`/`execute`；`parameters` 是原生 JSON Schema，`output.render` 返回内容块。结构声明在 `src/host/dsh.ts`。

@@ -9,7 +9,7 @@
 import type { ReactElement } from 'react'
 import { React } from './runtime.ts'
 import type { HelperApi } from './api.ts'
-import type { ConversationSlotProps, TurnTailOwnerProps } from './dsh.ts'
+import type { ConversationSlotProps, Translate, TurnTailOwnerProps } from './dsh.ts'
 import { USAGE_TOTALS_KEY, USAGE_TURNS_KEY } from '../shared/rpc.ts'
 import { formatTokens, formatUsd } from '../shared/cost.ts'
 import { usePriceTable } from './prices.ts'
@@ -60,15 +60,12 @@ export function TurnCost(props: TurnTailOwnerProps & { api: HelperApi }): ReactE
 /** Session total in the session header, including subagent Sessions. */
 export function SessionCost(props: ConversationSlotProps & { api: HelperApi }): ReactElement | null {
   const { t, api, sessionId, useProjection, useSessions } = props
-  const [open, setOpen] = React.useState(false)
-  const [position, setPosition] = React.useState<{ right: number; top: number } | undefined>(undefined)
-  const anchor = React.useRef<HTMLButtonElement>(null)
   const own = totalsValue(useProjection?.(USAGE_TOTALS_KEY))
-  const list = useSessions?.()
+  const byId = useSessions?.(list => list.byId)
   const prices = usePriceTable(api)
-  const children = descendantRows(list, sessionId)
 
   if (own === undefined) return null
+  const children = descendantRows(byId && { byId }, sessionId)
   let routes = own.totals
   let childValues = 0
   for (const child of children) {
@@ -79,6 +76,17 @@ export function SessionCost(props: ConversationSlotProps & { api: HelperApi }): 
   }
   const summary = summarize(routes, prices.table)
   if (summary.lines.length === 0) return null
+  return <SessionAmount key={sessionId} t={t} summary={summary} childCount={children.length} childValues={childValues} />
+}
+
+// A late or cleared projection may mount/unmount the popup, but must never
+// change the hooks called by the header occupant itself.
+function SessionAmount({ t, summary, childCount, childValues }: {
+  t: Translate; summary: CostSummary; childCount: number; childValues: number
+}): ReactElement {
+  const [open, setOpen] = React.useState(false)
+  const [position, setPosition] = React.useState<{ right: number; top: number } | undefined>(undefined)
+  const anchor = React.useRef<HTMLButtonElement>(null)
 
   React.useEffect(() => {
     if (!open) return
@@ -128,11 +136,11 @@ export function SessionCost(props: ConversationSlotProps & { api: HelperApi }): 
                 </li>
               ))}
             </ul>
-            {children.length === 0 ? null : (
+            {childCount === 0 ? null : (
               <div className="dmh-cost-note">
-                {childValues === children.length
-                  ? t('cost.subagents', { count: children.length })
-                  : t('cost.subagentsPartial', { count: children.length, missing: children.length - childValues })}
+                {childValues === childCount
+                  ? t('cost.subagents', { count: childCount })
+                  : t('cost.subagentsPartial', { count: childCount, missing: childCount - childValues })}
               </div>
             )}
             {summary.missing > 0 ? <div className="dmh-cost-note">{t('cost.partial')}</div> : null}

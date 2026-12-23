@@ -11,10 +11,11 @@ import { resetTemplateCatalog } from './pi-ai.ts'
 import { usageTotalsProjection, usageTurnsProjection } from './usage.ts'
 import { pricesList, setPriceOverride } from './prices.ts'
 import { groupsList, editGroups, previewKeys, replaceKeys } from './groups.ts'
-import { applyPlans, catalogList, clearPlans, confirmPrices } from './updates.ts'
-import { history, undo } from './journal.ts'
+import { applyPlans, catalogList, clearPlans, confirmPrices, pendingUpdates, publicCatalog } from './updates.ts'
+import { history, previewUndo, undo } from './journal.ts'
 import { startScheduler } from './scheduler.ts'
 import { registerRpc } from './rpc.ts'
+import { readPreferences, changePreference } from './preferences.ts'
 import { registerAgentTools } from './tools.ts'
 import {
   bindOptions,
@@ -58,6 +59,8 @@ export function apply(ctx: HostContext): void {
     // The route belongs to the Context that read `connection`; keep its
     // disposer in this plugin's own effect too, so either teardown removes it.
     const dispose = registerRpc(connection, {
+      'preferences.get': () => readPreferences(ctx),
+      'preferences.change': args => changePreference(ctx, args),
       'helper.status': () => helperStatus(ctx),
       'cache.refresh': () => cacheRefresh(ctx),
       'clone.plan': args => clonePlan(ctx, args),
@@ -67,11 +70,14 @@ export function apply(ctx: HostContext): void {
       'binding.diff': (args, signal) => bindingDiff(ctx, args, 'ui', signal),
       'groups.list': () => groupsList(ctx),
       'catalog.list': args => catalogList(ctx, args),
+      'catalog.public': (args, signal) => publicCatalog(ctx, args, signal),
       'credentials.preview': args => previewKeys(ctx, args),
       'credentials.replace': args => { scheduler.cancel(); return replaceKeys(ctx, args) },
       'updates.confirmPrices': args => confirmPrices(ctx, args),
       'updates.apply': args => applyPlans(ctx, args),
       'updates.history': () => history(ctx),
+      'updates.pending': () => pendingUpdates(ctx),
+      'updates.previewUndo': args => previewUndo(ctx, args),
       'updates.undo': args => undo(ctx, args),
       'groups.save': args => { scheduler.cancel(); return editGroups(ctx, { method: 'groups.save', args }) },
       'groups.migrate': args => editGroups(ctx, { method: 'groups.migrate', args }),

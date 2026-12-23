@@ -5,9 +5,9 @@ import type { HostContext } from './dsh.ts'
 import type { Binding, PriceFile, SnapshotFile } from './domain.ts'
 import { OFFERED_COMPAT } from './domain.ts'
 import type { GroupView, GroupsView, Policy, UpdateMethods } from '../shared/updates.ts'
-import { MODEL_FIELDS } from '../shared/rpc.ts'
+import { MODEL_FIELDS, deriveKeyRef } from '../shared/rpc.ts'
 import { loadTemplateCatalog } from './pi-ai.ts'
-import { effectiveConfig, effectiveProfile, routeDirectory, userModels, userProfile } from './routes.ts'
+import { effectiveConfig, effectiveProfile, routeDirectory, routeIds, userModels, userProfile } from './routes.ts'
 import { GO_MODELS_URL, normalizeBaseURL } from './sources.ts'
 import { legacyDir, llmDescriptor, readBindings, readPriceFile, writePriceFile } from './store.ts'
 import { checkVersion, digest, emptyRoute, exclusive, groupFor, invalid, readState, safeId, saveState, settingsView, stale,
@@ -237,6 +237,7 @@ export async function groupsList(ctx: HostContext): Promise<GroupsView> {
     }
     groups.push({
       groupId: group.groupId, name: group.name, confirmed, members, policy: group.policy,
+      ...confirmed && valid ? { scopeId: digest([group.generation]) } : {},
       go: group.members.every(m => goRoute(bindings[m.routeId])),
       ignores: group.ignores, access: group.access,
       lastSuccess: timer?.success ? iso(timer.success) : undefined, nextAttempt: timer ? iso(timer.next) : undefined,
@@ -260,7 +261,7 @@ export function validatePolicy(p: Policy) {
   }
 }
 
-type EditMethod = Exclude<keyof UpdateMethods, 'groups.list' | 'catalog.list' | `updates.${string}` | `credentials.${string}`>
+type EditMethod = Exclude<keyof UpdateMethods, 'groups.list' | `catalog.${string}` | `updates.${string}` | `credentials.${string}`>
 type Edit = { [K in EditMethod]: { method: K; args: Args<K> } }[EditMethod]
 export async function editGroups(ctx: HostContext, edit: Edit): Promise<GroupsView> {
   await exclusive(ctx, async () => {
@@ -300,7 +301,14 @@ export async function editGroups(ctx: HostContext, edit: Edit): Promise<GroupsVi
           if (g === target) {
             for (const m of rest) next.push(makeGroup(ctx, [m.routeId], m.routeId))
           } else if (rest.length === g.members.length) next.push(g)
-          else if (rest.length) next.push({ ...g, members: rest, policy: { mode: 'manual' }, access: 'binding', generation: randomUUID() })
+          else if (rest.length) {
+            const retained = new Set(rest.map(m => m.routeId))
+            next.push({
+              ...g, members: rest, policy: { mode: 'manual' }, access: 'binding', generation: randomUUID(),
+              mappings: g.mappings.filter(m => retained.has(m.routeId)),
+              ignores: g.ignores.filter(i => retained.has(i.routeId)),
+            })
+          }
         }
         const updated = makeGroup(ctx, routes, name.trim(), groupId)
         next.push(updated)
@@ -397,10 +405,12 @@ export async function previewKeys(ctx: HostContext, { groupId }: Args<'credentia
     const ref = profiles[member.routeId]?.apiKeyEnv
     if (ref && !readOnly(ctx, member.routeId, readBindings(ctx)[member.routeId]) && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(ref)) refs.add(ref)
   }
+  // A built-in route can share a writable member's key without a profile entry.
+  const all = routeIds(ctx)
   return {
     revision, llmRevision,
     references: [...refs].map(ref => ({
-      ref, routes: Object.keys(profiles).filter(route => profiles[route]?.apiKeyEnv === ref).sort(),
+      ref, routes: all.filter(route => (profiles[route]?.apiKeyEnv || deriveKeyRef(route)) === ref).sort(),
     })),
   }
 }
@@ -414,14 +424,15 @@ export function replaceKeys(ctx: HostContext, args: Args<'credentials.replace'>)
     checkVersion(ctx, args)
     const results: UpdateMethods['credentials.replace']['result'] = args.references.map(({ ref }) => ({ ref, status: 'unattempted' }))
     if (args.confirm !== true) return results
-    if (typeof args.value !== 'string' || !args.value.trim()) invalid()
+    const value = typeof args.value === 'string' ? args.value.trim() : ''
+    if (!value) invalid()
     const credentials = ctx.get('credentials')
     if (!credentials) return results
     for (const result of results) {
       try { checkVersion(ctx, args) } catch { break }
       try {
-        await credentials.set(result.ref, args.value)
-        result.status = (await credentials.resolve(result.ref))?.value === args.value ? 'success' : 'failed'
+        await credentials.set(result.ref, value)
+        result.status = (await credentials.resolve(result.ref))?.value === value ? 'success' : 'failed'
       } catch { result.status = 'failed' }
     }
     return results

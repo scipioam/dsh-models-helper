@@ -48,21 +48,23 @@ export function registerRpc(connection: HostConnection, handlers: RpcHandlers, l
       } catch {
         return new Response('invalid JSON', { status: 400 })
       }
-      if (envelope.type !== 'client-request' || typeof envelope.rpcId !== 'string') {
+      if (!envelope || envelope.type !== 'client-request' || typeof envelope.rpcId !== 'string') {
         return new Response('invalid envelope', { status: 400 })
       }
       const rpcId = envelope.rpcId
       const payload = envelope.payload as { method?: unknown; args?: unknown } | undefined
       const method = payload?.method
       if (typeof method !== 'string' || !Object.hasOwn(handlers, method)) {
-        return respond(rpcId, { ok: false, error: { code: 'models-helper/unknown-method', message: `unknown method ${String(method)}`, details: {} } })
+        return respond(rpcId, { ok: false, error: { code: 'models-helper/unknown-method', message: 'unknown method', details: {} } })
       }
       const args = (typeof payload?.args === 'object' && payload.args !== null ? payload.args : {}) as never
       try {
+        request.signal.throwIfAborted()
         const handler = handlers[method as RpcMethodName] as (args: never, signal: AbortSignal) => Promise<unknown>
         const value = await handler(args, request.signal)
         return respond(rpcId, { ok: true, value: value ?? null })
       } catch (error) {
+        if (request.signal.aborted) throw request.signal.reason
         if (!(error instanceof RpcError)) logger.warn('models-helper: %s failed', method)
         return respond(rpcId, { ok: false, error: failure(error) })
       }

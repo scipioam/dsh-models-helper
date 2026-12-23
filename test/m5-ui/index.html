@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src file: 'self'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>M5 · Offline React fixture</title>
+    <style>
+      :root {
+        --dsw-alias-bg-base: #f7f8fa;
+        --dsw-alias-bg-layer-1: #fff;
+        --dsw-alias-bg-layer-2: #f3f5f8;
+        --dsw-alias-bg-overlay: #fff;
+        --dsw-alias-border-l1: #e1e4ea;
+        --dsw-alias-border-l2: #c5ccd6;
+        --dsw-alias-brand-primary: #285bcc;
+        --dsw-alias-label-primary: #232a38;
+        --dsw-alias-label-secondary: #596174;
+        --dsw-alias-state-error-primary: #bb2d4e;
+        --dsw-alias-state-idle-primary: #546785;
+        --dsw-alias-state-success-primary: #117650;
+        --dsw-alias-state-warn-primary: #93540a;
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        --dsw-alias-bg-base: #14151a;
+        --dsw-alias-bg-layer-1: #1d1f25;
+        --dsw-alias-bg-layer-2: #272a33;
+        --dsw-alias-bg-overlay: #212329;
+        --dsw-alias-border-l1: #373b46;
+        --dsw-alias-border-l2: #555d6d;
+        --dsw-alias-brand-primary: #95b3ff;
+        --dsw-alias-label-primary: #e9edf6;
+        --dsw-alias-label-secondary: #aab4c4;
+        --dsw-alias-state-error-primary: #ff8598;
+        --dsw-alias-state-idle-primary: #91a4bf;
+        --dsw-alias-state-success-primary: #66d7b0;
+        --dsw-alias-state-warn-primary: #eeb76e;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; }
+      body { font: 14px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); }
+      #root { height: 100%; width: 100%; margin: 0 auto; background: var(--dsw-alias-bg-layer-1); }
+      #fixture-picker { width: min(240px,100%); padding: 6px; background: var(--dsw-alias-bg-overlay); border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px; max-height: min(620px,95vh); overflow: auto; }
+      #fixture-trace { position: fixed; inset-inline-end: 0; bottom: 0; background: var(--dsw-alias-bg-layer-2); color: inherit; max-width: 100%; overflow-wrap: anywhere; font: 11px/1.35 monospace; z-index: 99; }
+      #fixture-trace pre { max-height: 40vh; max-width: 100vw; overflow: auto; white-space: pre-wrap; }
+      #fixture-nav { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px; }
+      #fixture-nav a { color: var(--dsw-alias-brand-primary); }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <details id="fixture-trace" hidden><summary>RPC</summary><pre></pre></details>
+    <script src="./react.js"></script>
+    <script src="./mock.js"></script>
+    <script src="./client.js"></script>
+    <script src="./mount.js"></script>
+  </body>
+</html>

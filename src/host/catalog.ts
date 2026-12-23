@@ -26,6 +26,23 @@ export function scopeOf(binding: Binding, group?: Group) {
   return { access, doc, sourceScope }
 }
 
+const cacheVersion = 4 // v3 cannot attest to the complete set of transports.
+interface GoCache { etag?: string; modified?: string; models: SourceModel[]; fetchedAt: number }
+async function readGoCache(path: string): Promise<GoCache | undefined> {
+  try {
+    const cached = JSON.parse(await readFile(path, 'utf8'))
+    if (cached.version === cacheVersion && Array.isArray(cached.models) && cached.models.length &&
+        Number.isFinite(cached.fetchedAt)) return cached
+  } catch { /* no usable conditional cache */ }
+}
+
+// A side-by-side public lookup never falls back to the working account list.
+export async function cachedPublic(ctx: HostContext, binding: Binding, group: Group) {
+  const { access, doc } = scopeOf(binding, group)
+  if (access !== 'go-public') return
+  return readGoCache(join(dataDir(ctx), 'cache', doc, 'go.json'))
+}
+
 async function download(ctx: HostContext, binding: Binding, access: CatalogAccess, doc: string,
   key: string | undefined, signal: AbortSignal): Promise<Observation> {
   const dir = join(dataDir(ctx), 'cache', doc)
@@ -39,26 +56,22 @@ async function download(ctx: HostContext, binding: Binding, access: CatalogAcces
   const headers: Record<string, string> = { accept: 'application/json', 'user-agent': 'dsh-models-helper' }
   if (access === 'go-account') headers.authorization = 'Bearer ' + key
   const path = join(dir, 'go.json')
-  const cacheVersion = 4 // v3 cannot attest to the complete set of transports.
-  let previous: { etag?: string; modified?: string; models: SourceModel[]; fetchedAt: number } | undefined
-  try {
-    const cached = JSON.parse(await readFile(path, 'utf8'))
-    if (cached.version === cacheVersion && cached.models?.length && cached.fetchedAt) previous = cached
-  } catch { /* no usable conditional cache */ }
+  const previous = await readGoCache(path)
   if (previous?.etag) headers['if-none-match'] = previous.etag
   if (previous?.modified) headers['if-modified-since'] = previous.modified
   signal.throwIfAborted()
   const response = await fetch(GO_MODELS_URL, {
     headers, redirect: 'error', credentials: 'omit', signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
   })
+  const noStore = /no-store/i.test(response.headers.get('cache-control') ?? '')
   if (response.status === 304 && previous) {
-    return { models: previous.models, fetchedAt: previous.fetchedAt, online: true }
+    if (noStore) await rm(path, { force: true })
+    return { models: previous.models, fetchedAt: previous.fetchedAt, online: true, noStore }
   }
   if (response.status !== 200) throw new Error('HTTP ' + response.status)
   if (/rel="?next/i.test(response.headers.get('link') ?? '')) throw new Error('incomplete')
   const models = normalizeGo(await response.text())
   signal.throwIfAborted()
-  const noStore = /no-store/i.test(response.headers.get('cache-control') ?? '')
   const fetchedAt = Date.now()
   if (noStore) await rm(path, { force: true })
   else if (models.length && models.every(m => safeId(m.id))) {
@@ -77,6 +90,10 @@ let queue = Promise.resolve()
 export function cancelCatalog(ctx: HostContext, binding: Binding, group?: Group) {
   const { doc } = scopeOf(binding, group)
   running.get(join(dataDir(ctx), doc))?.controller.abort()
+  if (group?.access === 'go-account') {
+    const scope = scopeOf(binding, { ...group, access: 'go-public' })
+    running.get(join(dataDir(ctx), scope.doc))?.controller.abort()
+  }
 }
 export async function fetchCatalog(ctx: HostContext, binding: Binding, group: Group | undefined,
   authorize: () => Promise<string | undefined>, signal: AbortSignal): Promise<Observation> {

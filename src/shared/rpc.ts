@@ -1,4 +1,5 @@
-import type { CatalogInfo, UpdateMethods } from './updates.ts'
+import type { CatalogInfo, CatalogView, ReviewedVersion, UpdateMethods } from './updates.ts'
+import type { PreferenceChange, Preferences } from './preferences.ts'
 /**
  * Client ↔ Host RPC contract. One exact Fetch route carries every method; the
  * envelope is the Connection `client-request` / `server-response` pair so the
@@ -351,6 +352,8 @@ export interface HelperStatus {
 
 /** One field's change in a diff. `old`/`new` are JSON values of the field. */
 export interface FieldDiff {
+  /** Last value actually written by this plugin. Missing for unowned fields. */
+  baseline?: unknown
   protected?: boolean
   field: ModelFieldName
   old?: unknown
@@ -361,6 +364,10 @@ export interface FieldDiff {
 export type DiffKind = 'added' | 'candidate' | 'update' | 'conflict' | 'removed'
 
 export interface ModelDiff {
+  /** Only the Host can offer a confirmed, unambiguous discovery target. */
+  quickAdd?: boolean
+  /** A saved selection may have become ignored since it was made. */
+  ignored?: boolean
   /** Tool support for automatic writes and endpoint evidence for Go additions. */
   tools?: boolean
   explicitEndpoint?: boolean
@@ -382,6 +389,8 @@ export interface PriceChange {
 }
 
 export interface BindingDiff {
+  /** UI-only projection for a no-store discovery. Never cache this result. */
+  temporaryCatalog?: CatalogView
   planId?: string
   policyRevision?: number
   scope?: DiffArgs
@@ -412,7 +421,7 @@ export interface BindingDiff {
   warning?: string
 }
 
-export interface DiffArgs {
+export interface DiffArgs extends ReviewedVersion {
   groupId?: string
   modelId?: string
   discover?: boolean
@@ -443,6 +452,8 @@ export interface ApplySelection {
 }
 
 export interface ApplyArgs {
+  /** Request a stricter server-side recheck before a one-click addition. */
+  quickAdd?: true
   planId?: string
   route: string
   revision: number
@@ -456,12 +467,12 @@ export interface ApplyResult {
   revision: number
 }
 
-export interface SetAutoIncludeArgs {
+export interface SetAutoIncludeArgs extends ReviewedVersion {
   route: string
   autoIncludeNew: boolean
 }
 
-export interface LockArgs {
+export interface LockArgs extends ReviewedVersion {
   route: string
   model: string
   field: ModelFieldName
@@ -472,7 +483,7 @@ export interface LockResult {
   locked: string[]
 }
 
-export interface UnbindArgs {
+export interface UnbindArgs extends ReviewedVersion {
   route: string
 }
 
@@ -497,6 +508,8 @@ export interface CacheRefreshResult {
 // ---------------------------------------------------------------------------
 
 export interface RpcMethods extends UpdateMethods {
+  'preferences.get': { args: Record<string, never>; result: Preferences }
+  'preferences.change': { args: PreferenceChange; result: Preferences }
   'helper.status': { args: Record<string, never>; result: HelperStatus }
   'cache.refresh': { args: Record<string, never>; result: CacheRefreshResult }
   'clone.plan': { args: { provider: string; source?: SourceRef }; result: ClonePlan }
@@ -508,7 +521,7 @@ export interface RpcMethods extends UpdateMethods {
   'binding.lock': { args: LockArgs; result: LockResult }
   'binding.setAutoInclude': { args: SetAutoIncludeArgs; result: BindingView }
   'binding.unbind': { args: UnbindArgs; result: Record<string, never> }
-  'route.separateKey': { args: { route: string }; result: SeparateKeyResult }
+  'route.separateKey': { args: ReviewedVersion & { route: string }; result: SeparateKeyResult }
   'defaultModel.use': { args: DefaultModelUseArgs; result: DefaultModelUseResult }
   'prices.list': { args: Record<string, never>; result: PricesResult }
   'prices.setOverride': { args: SetPriceOverrideArgs; result: SetPriceOverrideResult }

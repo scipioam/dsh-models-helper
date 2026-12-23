@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import type { BatchResult, HistoryEntry } from '../shared/updates.ts'
+import type { BatchResult, HistoryEntry, UndoPreview } from '../shared/updates.ts'
 import type { HostContext, SettingsPathOp } from './dsh.ts'
 import type { ModelFields, RawModel } from './domain.ts'
 import { LLM_PI_AI_NS, MODEL_FIELDS, modelFieldsOf } from './domain.ts'
 import { effectiveProfile, userModels } from './routes.ts'
 import { llmDescriptor, readBindings } from './store.ts'
 import { deepEqual, iso } from './util.ts'
-import { authorized, readOnly, routeIdentity } from './groups.ts'
-import { checkVersion, exclusive, groupFor, invalid, readState, saveState, settingsView, stale,
+import { readOnly, routeIdentity } from './groups.ts'
+import { checkVersion, digest, exclusive, invalid, readState, saveState, settingsView, stale,
   type Journal, type JournalItem, type LocalState, type RouteState } from './state.ts'
 
 export function changes(routeId: string, state: RouteState, before: RawModel[], after: RawModel[]): JournalItem[] {
@@ -172,44 +172,74 @@ export function removalSafe(ctx: HostContext, route: string, id: string) {
   return selection?.provider !== route || selection.model !== id
 }
 
-export function undo(ctx: HostContext, { batchId }: { batchId: string }): Promise<BatchResult> {
-  return exclusive(ctx, async () => {
-    const state = await readState(ctx)
-    await recover(ctx, state)
-    const version = settingsView(ctx)
-    const entry = state.history.find(h => h.batchId === batchId)
-    if (!entry || entry.undoOf) invalid()
-    const bindings = readBindings(ctx)
-    const updates = new Map<string, RawModel[]>()
-    const skipped = new Map<string, number>()
-    const safe = new Map<string, boolean>()
-    for (const item of entry.items) {
-      if (item.status !== 'applied') continue
-      const { routeId: route, modelId: id, field } = item
-      const models = updates.get(route) ?? structuredClone(userModels(ctx, route))
-      const locks = bindings[route]?.locks ?? []
-      const model = models.find(m => m.id === id)
-      const locked = field === 'add' || field === 'remove'
-        ? MODEL_FIELDS.some(f => locks.includes(id + '/' + f)) : locks.includes(id + '/' + field)
-      const later = state.history.slice(0, state.history.indexOf(entry)).some(h =>
-        h.items.some(i => i.status === 'applied' && i.routeId === route && i.modelId === id &&
-          (field === 'add' || field === 'remove' || i.field === field || i.field === 'add' || i.field === 'remove')))
-      if (!safe.has(route)) safe.set(route, !readOnly(ctx, route, bindings[route]) && item.identity === routeIdentity(ctx, route))
-      if (!safe.get(route) || state.routes[route]?.epoch !== item.epoch || state.detached.includes(item.identity) || locked || later || !deepEqual(valueOf(models, item), item.after) ||
-          (field !== 'remove' && !model) || (field === 'add' && (models.length < 2 || !removalSafe(ctx, route, id)))) {
-        skipped.set(route, (skipped.get(route) ?? 0) + 1)
-        continue
-      }
-      if (field === 'add') models.splice(models.indexOf(model!), 1)
-      else if (field === 'remove') models.push(structuredClone(item.before) as RawModel)
-      else if (item.before === undefined) delete model![field]
-      else model![field] = item.before as never
-      updates.set(route, models)
+// Preview and commit use the same inverse. Never send saved user-layer
+// objects to the browser, only eligible field names and reasons for skips.
+async function prepareUndo(ctx: HostContext, batchId: string) {
+  const state = await readState(ctx)
+  await recover(ctx, state)
+  const version = settingsView(ctx)
+  const entry = state.history.find(h => h.batchId === batchId)
+  if (!entry || entry.undoOf) invalid()
+  const bindings = readBindings(ctx)
+  const updates = new Map<string, RawModel[]>()
+  const skipped = new Map<string, number>()
+  // Undo is an explicit local inverse. A rotated secret revokes network
+  // access, but does not by itself change the route or its lifetime.
+  const writable = new Map<string, string | undefined>()
+  const items: UndoPreview['items'] = []
+  const newer = state.history.slice(0, state.history.indexOf(entry))
+  for (const item of entry.items) {
+    const { routeId: route, modelId: id, field } = item
+    const row: UndoPreview['items'][number] = { routeId: route, modelId: id, field }
+    items.push(row)
+    if (item.status !== 'applied') { row.reason = 'inactive'; continue }
+    const models = updates.get(route) ?? structuredClone(userModels(ctx, route))
+    const locks = bindings[route]?.locks ?? []
+    const model = models.find(m => m.id === id)
+    const locked = field === 'add' || field === 'remove'
+      ? MODEL_FIELDS.some(f => locks.includes(id + '/' + f)) : locks.includes(id + '/' + field)
+    const later = newer.some(h =>
+      h.items.some(i => i.status === 'applied' && i.routeId === route && i.modelId === id &&
+        (field === 'add' || field === 'remove' || i.field === field || i.field === 'add' || i.field === 'remove')))
+    if (!writable.has(route)) {
+      writable.set(route, readOnly(ctx, route, bindings[route]) ? undefined : routeIdentity(ctx, route))
     }
+    const data = state.routes[route]
+    if (writable.get(route) !== item.identity || data?.identity !== item.identity ||
+        data.epoch !== item.epoch || state.detached.includes(item.identity)) row.reason = 'readOnly'
+    else if (locked) row.reason = 'locked'
+    else if (later) row.reason = 'later'
+    else if (!deepEqual(valueOf(models, item), item.after) || (field !== 'remove' && !model)) row.reason = 'changed'
+    else if (field === 'add' && models.length < 2) row.reason = 'last'
+    else if (field === 'add' && !removalSafe(ctx, route, id)) row.reason = 'default'
+    if (row.reason) {
+      skipped.set(route, (skipped.get(route) ?? 0) + 1)
+      continue
+    }
+    if (field === 'add') models.splice(models.indexOf(model!), 1)
+    else if (field === 'remove') models.push(structuredClone(item.before) as RawModel)
+    else if (item.before === undefined) delete model![field]
+    else model![field] = item.before as never
+    updates.set(route, models)
+  }
+  checkVersion(ctx, version)
+  const token = digest([batchId, version.revision, version.llmRevision, items])
+  return { state, version, entry, updates, skipped, preview: { token, items } }
+}
+
+export function previewUndo(ctx: HostContext, { batchId }: { batchId: string }): Promise<UndoPreview> {
+  return exclusive(ctx, async () => (await prepareUndo(ctx, batchId)).preview)
+}
+
+export function undo(ctx: HostContext, { batchId, token }: { batchId: string; token?: string }): Promise<BatchResult> {
+  return exclusive(ctx, async () => {
+    const { state, version, entry, updates, skipped, preview } = await prepareUndo(ctx, batchId)
+    // M4 callers omitted token. M5 never expands the scope beyond its preview.
+    if (token !== undefined && token !== preview.token) stale()
     return commit(ctx, state, 'undo', updates, version, async () => {
       for (const route of updates.keys()) {
-        const group = groupFor(version.config, route)
-        if (group) await authorized(ctx, state, group)
+        if (readOnly(ctx, route, readBindings(ctx)[route]) ||
+            routeIdentity(ctx, route) !== state.routes[route]?.identity) stale()
         const kept = new Set(updates.get(route)!.map(m => m.id))
         if (userModels(ctx, route).some(m => !kept.has(m.id) && !removalSafe(ctx, route, m.id))) stale()
       }

@@ -1,8 +1,13 @@
 /** Client locale namespace and dictionaries. `zh` is the key-set source of truth. */
 
+import { appZh, appEn } from './app-locales.ts'
+import { updateZh, updateEn } from './update-locales.ts'
+import { pickerZh, pickerEn } from './picker-locales.ts'
+
 export const NS = 'dsh-models-helper'
 
 export const zh = {
+  ...appZh, ...updateZh, ...pickerZh,
   'sync.confirmPrices': '接受以上来源报价，保留手动覆盖',
   'sync.confirmedPrices': '已更新 {count} 条来源报价。',
   'sync.confirm': '确认当前账户，设为手动',
@@ -43,6 +48,7 @@ export const zh = {
   'errorCode.empty-route': '应用后路由将没有任何模型，已取消。',
   'errorCode.internal': '插件内部错误，详情见 Host 日志。',
   'errorCode.key-copy-failed': '复制 API key 失败。',
+  'errorCode.key-copy-partial': '独立密钥可能已写入。请先核对路由的密钥引用和凭据，确认没有其他路由使用后再清理。',
   'errorCode.key-missing': '无法读取当前 API key，请先在模型页填写。',
   'errorCode.no-groups': '来源数据中没有可用的协议分组。',
   'errorCode.no-selection': '没有可应用的内容。',
@@ -240,6 +246,7 @@ export const zh = {
 export type LocaleKey = keyof typeof zh
 
 export const en: Record<LocaleKey, string> = {
+  ...appEn, ...updateEn, ...pickerEn,
   'sync.confirmPrices': 'Accept listed prices and keep manual overrides',
   'sync.confirmedPrices': 'Updated {count} source prices.',
   'sync.confirm': 'Confirm this account and set to manual',
@@ -280,6 +287,7 @@ export const en: Record<LocaleKey, string> = {
   'errorCode.empty-route': 'Applying would leave the route with no models; it was cancelled.',
   'errorCode.internal': 'Internal plugin error. Check the Host log.',
   'errorCode.key-copy-failed': 'Copying the API key failed.',
+  'errorCode.key-copy-partial': 'The independent key may have been saved. Check the route’s key reference and credentials before retrying. Remove the key only if no route uses it.',
   'errorCode.key-missing': 'The current API key could not be read; set it on the Models page first.',
   'errorCode.no-groups': 'The source has no usable protocol group.',
   'errorCode.no-selection': 'There is nothing to apply.',

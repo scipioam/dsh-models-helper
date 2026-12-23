@@ -89,7 +89,7 @@ export const CSS = `
   padding: 10px 12px; border-radius: 8px;
   border: 1px solid var(--dsw-alias-border-l1);
   background: var(--dsw-alias-bg-layer-1);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 8px 24px var(--dsw-alias-border-l1);
   color: var(--dsw-alias-label-primary); font-size: 12px;
 }
 .dmh-cost-pop-title { font-weight: 600; margin-bottom: 6px; }

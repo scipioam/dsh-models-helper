@@ -11,8 +11,9 @@
  * (`ETag` / `Last-Modified`); the cache is only a fallback when the network
  * fails, and the caller surfaces the data's real fetch time.
  */
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { replaceFile } from './replace-file.ts'
 import { iso } from './util.ts'
 
 export interface CacheMeta {
@@ -55,7 +56,7 @@ async function writeMeta(file: string, meta: CacheMeta): Promise<void> {
   await mkdir(dirname(file), { recursive: true })
   const temp = `${metaPath(file)}.${process.pid}.tmp`
   await writeFile(temp, `${JSON.stringify(meta)}\n`, 'utf8')
-  await rename(temp, metaPath(file))
+  await replaceFile(temp, metaPath(file))
 }
 
 async function readCachedBody(file: string): Promise<{ text: string; fetchedAt: number } | undefined> {
@@ -117,7 +118,7 @@ export async function cachedFetch(
       await mkdir(dirname(file), { recursive: true })
       const temp = `${file}.${process.pid}.tmp`
       await writeFile(temp, text, 'utf8')
-      await rename(temp, file)
+      await replaceFile(temp, file)
       const now = Date.now()
       await writeMeta(file, {
         fetchedAt: now,

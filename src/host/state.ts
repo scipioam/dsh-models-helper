@@ -1,7 +1,7 @@
 import { link, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import type { CatalogAccess, CatalogView, HistoryEntry, Ignore, ModelRef, Policy } from '../shared/updates.ts'
+import type { CatalogAccess, CatalogView, HistoryEntry, Ignore, ModelRef, Policy, ReviewedVersion } from '../shared/updates.ts'
 import type { HostContext } from './dsh.ts'
 import type { ModelFields } from './domain.ts'
 import { dataDir, descriptor, llmDescriptor, selfNamespace, writeJson } from './store.ts'
@@ -36,6 +36,13 @@ export interface RouteState {
   size?: number
   sourceScope?: string
   catalog?: CatalogView
+  /** Projected source fields, only for configured/subscribed IDs. Never a write plan. */
+  review?: {
+    observation: string
+    sourceScope: string
+    validatedAt: string
+    models: Record<string, ModelFields | null>
+  }
   writtenAt?: string
   validatedAt?: string
 }
@@ -103,6 +110,11 @@ export function checkVersion(ctx: HostContext, expected: { revision: number; llm
   if (view.revision !== expected.revision || view.llmRevision !== expected.llmRevision) stale()
   return view
 }
+export function checkReviewedVersion(ctx: HostContext, { revision, llmRevision }: ReviewedVersion) {
+  if (revision === undefined && llmRevision === undefined) return
+  if (revision === undefined || llmRevision === undefined) invalid()
+  return checkVersion(ctx, { revision, llmRevision })
+}
 export function groupFor(config: SyncConfig, route: string): Group | undefined {
   return config.groups.find(group => group.members.some(member => member.routeId === route))
 }
@@ -117,6 +129,11 @@ export async function readState(ctx: HostContext): Promise<LocalState> {
     for (const route of Object.values(state.routes)) {
       if (!route.epoch || !route.identity || !route.owned || !route.seen || !Array.isArray(route.configured) ||
           !Array.isArray(route.deleted) || !Array.isArray(route.pending)) invalid()
+      const review = route.review
+      if (review !== undefined && (!review || !safeId(review.observation) || !safeId(review.sourceScope) ||
+          !safeId(review.validatedAt) || !review.models || typeof review.models !== 'object' || Array.isArray(review.models) ||
+          !Object.entries(review.models).every(([id, fields]) => safeId(id) &&
+            (fields === null || (typeof fields === 'object' && !Array.isArray(fields)))))) invalid()
     }
     if (!state.history.every(batch => safeId(batch.batchId) && Array.isArray(batch.items))) invalid()
     if (state.pendingUnbind) {

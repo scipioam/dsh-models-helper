@@ -6,8 +6,9 @@
  * - Model-field snapshots and price snapshots are derived data: plain JSON
  *   files under the plugin data directory, written atomically.
  */
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { replaceFile } from './replace-file.ts'
 import type { CacheEntry, CacheStatus, Price } from '../shared/rpc.ts'
 import type { HostContext, SettingsDescriptor } from './dsh.ts'
 import type { Binding, PriceFile, PriceOverrides, SnapshotFile } from './domain.ts'
@@ -93,8 +94,8 @@ function normalizeBinding(route: string, value: unknown): Binding | undefined {
   }
 }
 
-/** Retry unrelated namespace churn only while the target is unchanged. */
-export async function writeBinding(ctx: HostContext, binding: Binding): Promise<void> {
+/** Only a legacy write without a reviewed version can retry unrelated churn. */
+export async function writeBinding(ctx: HostContext, binding: Binding, expectedRevision?: number): Promise<void> {
   const settings = ctx.get('settings')
   const ns = selfNamespace(ctx)
   if (settings === undefined || ns === undefined) throw new Error('the plugin settings namespace is unavailable')
@@ -104,12 +105,12 @@ export async function writeBinding(ctx: HostContext, binding: Binding): Promise<
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       if (attempt && !deepEqual(before, read())) throw lastError
-      const current = descriptor(ctx, ns)
-      await settings.mutate(ns, [{ op: 'set', path: ['bindings', binding.route], value: { ...before, ...binding } }], current?.revision)
+      const revision = expectedRevision ?? descriptor(ctx, ns)?.revision
+      await settings.mutate(ns, [{ op: 'set', path: ['bindings', binding.route], value: { ...before, ...binding } }], revision)
       return
     } catch (error) {
       lastError = error
-      if (!/changed since it was read/.test(error instanceof Error ? error.message : String(error))) throw error
+      if (expectedRevision !== undefined || !/changed since it was read/.test(error instanceof Error ? error.message : String(error))) throw error
     }
   }
   throw lastError
@@ -181,7 +182,7 @@ export async function writeJson(path: string, value: unknown): Promise<void> {
     await mkdir(dirname(path), { recursive: true })
     const temp = `${path}.${process.pid}.tmp`
     await writeFile(temp, `${JSON.stringify(value)}\n`, { mode: 0o600 })
-    await rename(temp, path)
+    await replaceFile(temp, path)
   })
   writeChains.set(path, next.catch(() => undefined))
   await next

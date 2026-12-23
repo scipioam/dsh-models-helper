@@ -59,7 +59,7 @@ function tierText(price: Price | undefined): string | undefined {
     .join(' · ')
 }
 
-export function PriceTable(props: { route: string; api: HelperApi; t: Translate }): ReactElement | null {
+export function PriceTable(props: { route: string; api: HelperApi; t: Translate; onChanged?: () => Promise<void> }): ReactElement | null {
   const { route, api, t } = props
   const prices = usePriceTable(api)
   const [open, setOpen] = React.useState(false)
@@ -127,6 +127,7 @@ export function PriceTable(props: { route: string; api: HelperApi; t: Translate 
       return
     }
     setEditing(undefined)
+    void props.onChanged?.()
     setNote(clear ? t('prices.resetDone', { model: model.id }) : t('prices.saved', { model: model.id }))
   }
 

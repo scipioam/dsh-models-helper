@@ -1,6 +1,6 @@
 /**
  * Minimal structural views of the DSH Client services this plugin uses,
- * mirroring the installed 0.2.2-rc.2 contracts (inspected live).
+ * checked against the installed 0.3.0-rc.4 Client package sources.
  */
 import type { RpcResult } from '../shared/rpc.ts'
 
@@ -34,6 +34,9 @@ export interface ClientSlots {
 }
 
 export interface ClientContext {
+  inject?(services: string[], apply: (scope: ClientContext) => void): unknown
+  readonly layout?: { selectPanel(id: string | null): void }
+  on?(event: 'connection/reset', callback: () => void): unknown
   readonly slots: ClientSlots
   readonly locale: ClientLocale
   readonly connection: ClientConnection
@@ -66,8 +69,8 @@ export interface ConversationSlotProps {
   sessionId?: string
   /** Per-Session projection reader; `undefined` means the key is absent. */
   useProjection?: <T = unknown>(key: string) => T | undefined
-  /** Session-list snapshot used to aggregate subagent Sessions. */
-  useSessions?: () => SessionListSnapshot
+  /** rc.4 ui-session UseSessions is a SnapshotSelectorHook, not a snapshot reader. */
+  useSessions?: <T>(select: (list: SessionListSnapshot) => T, equal?: (a: T, b: T) => boolean) => T
   useSessionStatus?: () => { running?: boolean; status?: string }
 }
 

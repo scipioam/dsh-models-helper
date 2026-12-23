@@ -36,14 +36,15 @@ import type {
   UnbindArgs,
 } from '../shared/rpc.ts'
 import { MODEL_FIELDS, deriveKeyRef } from '../shared/rpc.ts'
+import type { ReviewedVersion } from '../shared/updates.ts'
 import { loadTemplateCatalog, type PiAiModel, type TemplateCatalog } from './pi-ai.ts'
 import { normalizeBaseURL, readModelsDev, readOpenRouter, type SourceModel } from './sources.ts'
 import { planGroup } from './merge.ts'
 import { bindingDiff, clearPlans } from './updates.ts'
 import { cancelCatalog, fetchCatalog } from './catalog.ts'
 import { randomUUID } from 'node:crypto'
-import { readOnly, revokeMembership, routeIdentity } from './groups.ts'
-import { checkVersion, digest, exclusive, groupFor, invalid, safeId, settingsView, readState, saveState, stale } from './state.ts'
+import { authorized, readOnly, revokeMembership, routeIdentity } from './groups.ts'
+import { checkReviewedVersion, checkVersion, digest, exclusive, groupFor, invalid, safeId, settingsView, readState, saveState, stale } from './state.ts'
 import type { Binding, ModelFields, RawModel } from './domain.ts'
 import { definedFields, LLM_PI_AI_NS, lockKey } from './domain.ts'
 import {
@@ -632,17 +633,39 @@ export { bindingDiff, bindingApply } from './updates.ts'
 
 const APPLY_FIELDS = new Set<ModelFieldName>(MODEL_FIELDS)
 
+async function checkedBinding(ctx: HostContext, args: SetAutoIncludeArgs | LockArgs): Promise<Binding> {
+  const route = typeof args.route === 'string' ? args.route : ''
+  const view = checkReviewedVersion(ctx, args)
+  if (view) {
+    if (!safeId(route)) invalid()
+    const group = groupFor(view.config, route)
+    if (group) await authorized(ctx, await readState(ctx), group)
+    checkVersion(ctx, view)
+  }
+  const binding = readBindings(ctx)[route]
+  if (!binding) throw new RpcError('models-helper/not-bound', `"${route}" 尚未绑定参数来源`)
+  if (view && readOnly(ctx, route, binding)) stale()
+  return binding
+}
+
+async function saveBindingEdit(ctx: HostContext, binding: Binding, args: ReviewedVersion) {
+  checkReviewedVersion(ctx, args)
+  try { await writeBinding(ctx, binding, args.revision) }
+  catch (error) {
+    if (args.revision !== undefined && /changed since it was read/.test(String(error))) stale()
+    throw error
+  }
+}
+
 export async function bindingSetAutoInclude(ctx: HostContext, args: SetAutoIncludeArgs): Promise<BindingView> {
   return exclusive(ctx, () => bindingSetAutoIncludeLocked(ctx, args))
 }
 
 async function bindingSetAutoIncludeLocked(ctx: HostContext, args: SetAutoIncludeArgs): Promise<BindingView> {
-  const route = typeof args.route === 'string' ? args.route : ''
-  const binding = readBindings(ctx)[route]
-  if (binding === undefined) throw new RpcError('models-helper/not-bound', `"${route}" 尚未绑定更新来源`)
+  const binding = await checkedBinding(ctx, args)
   if (typeof args.autoIncludeNew !== 'boolean') throw new RpcError('models-helper/bad-request', 'autoIncludeNew 参数无效')
   binding.autoIncludeNew = args.autoIncludeNew
-  await writeBinding(ctx, binding)
+  await saveBindingEdit(ctx, binding, args)
   return bindingView(binding)
 }
 
@@ -651,17 +674,15 @@ export async function bindingLock(ctx: HostContext, args: LockArgs): Promise<Loc
 }
 
 async function bindingLockLocked(ctx: HostContext, args: LockArgs): Promise<LockResult> {
-  const route = typeof args.route === 'string' ? args.route : ''
-  const bindings = readBindings(ctx)
-  const binding = bindings[route]
-  if (binding === undefined) throw new RpcError('models-helper/not-bound', `"${route}" 尚未绑定参数来源`)
+  const binding = await checkedBinding(ctx, args)
+  if (args.revision !== undefined && (!safeId(args.model) || typeof args.locked !== 'boolean')) invalid()
   if (typeof args.model !== 'string' || !APPLY_FIELDS.has(args.field)) throw new RpcError('models-helper/bad-request', '锁参数无效')
   const key = lockKey(args.model, args.field)
   const locks = new Set(binding.locks)
   if (args.locked) locks.add(key)
   else locks.delete(key)
   binding.locks = [...locks].sort()
-  await writeBinding(ctx, binding)
+  await saveBindingEdit(ctx, binding, args)
   return { locked: binding.locks }
 }
 
@@ -670,6 +691,9 @@ export async function bindingUnbind(ctx: HostContext, args: UnbindArgs): Promise
 }
 
 async function bindingUnbindLocked(ctx: HostContext, args: UnbindArgs): Promise<Record<string, never>> {
+  // Detachment must not strand a broken binding. Its reviewed versions
+  // still need to match before cancelling requests and revoking grants.
+  checkReviewedVersion(ctx, args)
   const route = typeof args.route === 'string' ? args.route : ''
   if (readBindings(ctx)[route] === undefined) throw new RpcError('models-helper/not-bound', `"${route}" 尚未绑定参数来源`)
   await changeBinding(ctx, route)
@@ -731,6 +755,26 @@ async function changeBinding(ctx: HostContext, route: string, next?: Binding) {
   }
 }
 
+function keyInUse(ctx: HostContext, ref: string): boolean {
+  const profiles = effectiveConfig(ctx).providers ?? {}
+  return routeIds(ctx).some(id => (profiles[id]?.apiKeyEnv || deriveKeyRef(id)) === ref)
+}
+
+// A settings write can fail after taking effect. Only remove our own unchanged
+// copy if a fresh directory (including implicit references) shows no users.
+async function discardKeyCopy(ctx: HostContext, credentials: CredentialsService,
+  ref: string, value: string, created: boolean): Promise<boolean> {
+  try {
+    const current = await credentials.resolve(ref)
+    if (current === undefined) return true
+    if (!created || current.value !== value || !llmDescriptor(ctx) || !ctx.get('llm') || keyInUse(ctx, ref)) return false
+    await credentials.unset(ref)
+    return await credentials.resolve(ref) === undefined
+  } catch {
+    return false
+  }
+}
+
 /**
  * Give one custom route its own credential reference. This repairs clones made
  * before cloning generated an independent key: their `apiKeyEnv` still names
@@ -738,12 +782,13 @@ async function changeBinding(ctx: HostContext, route: string, next?: Binding) {
  * them. The current value is copied to the derived reference and the route's
  * `apiKeyEnv` is repointed in one settings write.
  */
-export async function separateKey(ctx: HostContext, args: { route?: unknown }): Promise<SeparateKeyResult> {
+export async function separateKey(ctx: HostContext, args: ReviewedVersion & { route?: unknown }): Promise<SeparateKeyResult> {
   return exclusive(ctx, () => separateKeyLocked(ctx, args))
 }
 
-async function separateKeyLocked(ctx: HostContext, args: { route?: unknown }): Promise<SeparateKeyResult> {
+async function separateKeyLocked(ctx: HostContext, args: ReviewedVersion & { route?: unknown }): Promise<SeparateKeyResult> {
   const route = typeof args.route === 'string' ? args.route : ''
+  const view = checkReviewedVersion(ctx, args)
   if (!routeIdOk(route)) throw new RpcError('models-helper/bad-request', 'route 参数无效')
   if (!isDeclared(ctx, route)) throw new RpcError('models-helper/not-declared', '只有自定义供应商才能拆分密钥引用')
   const settings = ctx.get('settings')
@@ -754,24 +799,36 @@ async function separateKeyLocked(ctx: HostContext, args: { route?: unknown }): P
   const currentRef = apiKeyEnvOf(ctx, route)
   const targetRef = deriveKeyRef(route)
   if (currentRef === targetRef) return { ref: targetRef, copied: false }
-  const profiles = effectiveConfig(ctx).providers ?? {}
-  if (routeIds(ctx).some(id => id !== route && (profiles[id]?.apiKeyEnv || deriveKeyRef(id)) === targetRef) ||
-      await credentials.resolve(targetRef)) invalid()
+  if (keyInUse(ctx, targetRef) || await credentials.resolve(targetRef)) invalid()
   const value = currentRef === undefined ? undefined : await resolveCredential(credentials, currentRef)
-  if (value === undefined) {
+  if (currentRef === undefined || value === undefined) {
     throw new RpcError('models-helper/key-missing', `无法读取 ${currentRef ?? '当前'} 的密钥；请先在模型页为这个路由填写 API key`)
   }
+  if (view) {
+    const group = groupFor(view.config, route)
+    if (group) await authorized(ctx, await readState(ctx), group)
+  }
+  const checkRoute = () => {
+    if (view) checkVersion(ctx, view)
+    if (llmDescriptor(ctx)?.revision !== llm.revision || !isDeclared(ctx, route) ||
+        apiKeyEnvOf(ctx, route) !== currentRef || keyInUse(ctx, targetRef)) stale()
+  }
+  // Credential rotation is independent of either settings revision.
+  if (await resolveCredential(credentials, currentRef) !== value || await credentials.resolve(targetRef)) stale()
+  checkRoute()
+  let created = false
   try {
     await credentials.set(targetRef, value)
-  } catch (error) {
-    throw new RpcError('models-helper/key-copy-failed', '复制密钥失败')
-  }
-  try {
+    created = true
+    if (await resolveCredential(credentials, targetRef) !== value || await resolveCredential(credentials, currentRef) !== value) stale()
+    checkRoute()
     await settings.mutate(LLM_PI_AI_NS, [{ op: 'set', path: ['providers', route, 'apiKeyEnv'], value: targetRef }], llm.revision)
   } catch (error) {
-    if (/changed since it was read/.test(errorText(error))) {
-      throw new RpcError('models-helper/revision', '模型配置已被其他窗口修改，请重试', { reason: errorText(error) })
+    if (!await discardKeyCopy(ctx, credentials, targetRef, value, created)) {
+      throw new RpcError('models-helper/key-copy-partial', '独立密钥可能已写入，请核对路由的密钥引用和凭据')
     }
+    if (!created) throw new RpcError('models-helper/key-copy-failed', '复制密钥失败')
+    if ((error instanceof RpcError && error.code === 'models-helper/revision') || /changed since it was read/.test(errorText(error))) stale()
     throw new RpcError('models-helper/write-failed', '写入 llm-pi-ai 失败')
   }
   return { ref: targetRef, copied: true }
