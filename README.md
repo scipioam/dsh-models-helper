@@ -4,9 +4,9 @@
 
 *A DeepSeek Harness plugin that clones built-in model providers into custom providers whose model lists, parameters and prices stay in sync with models.dev and OpenRouter, and estimates per-turn and per-session cost.*
 
-> **M4 工作区待审核，尚未通过 DSH 实机验收。** [本次变更、回退与实机清单](docs/v2/implementation/M4-review.md)。M3.0–M3.4 已完成（2026-11-18）。 在 M1 的克隆/绑定/检查更新/字段锁与 M2 的价格表、改价、每轮与会话花费之上，M3 增加了智能体工具（状态、检查更新、审批后应用）、界面与本地化打磨、正式图标与插件详情页，并更新了文档。发布到 npm（M3.5）按计划暂缓，目前在插件管理中从本地目录安装。进度见 [ROADMAP.md](ROADMAP.md)。
+> **M4 供应商与更新引擎已完成（2026-12-23）。** 详见 [M4 变更、回退与实机核验清单](docs/v2/implementation/M4-review.md)。发布到 npm（M3.5）按计划暂缓，目前在插件管理中从本地目录安装。进度见 [ROADMAP.md](ROADMAP.md)。
 
-> **新版交互已确认（2026-12-21）**：[M4–M7 设计与实施索引](docs/v2/README.md) · [离线交互原型](prototype/models-helper.html)（下载后用浏览器打开）。将按 M4 → M5 → M6 → M7 依次实施。原型只用示例数据，不接入 DSH；下文仍描述实际插件。
+> **下一阶段为 [M5 页面与选模](docs/v2/M5.md)。** [M4–M7 设计与实施索引](docs/v2/README.md)中的[离线交互原型](prototype/models-helper.html)已于 2026-12-21 确认。下载后可用浏览器打开，原型只用示例数据，不接入 DSH。
 
 ## 它解决什么问题
 
@@ -20,7 +20,7 @@ DSH 内置供应商（如 `opencode-go`、`openrouter`）的模型目录随 DSH 
 
 | 功能 | 状态 |
 |---|---|
-| **供应商分组、目录、独立计划、撤销、可关闭的定时更新** | M4 待审核 |
+| **供应商分组、目录、独立计划、撤销、可关闭的定时更新** | 已实现（M4） |
 | **克隆内置供应商**：生成自定义供应商，可勾选把原 key 复制到新路由自己的凭据引用（此后互不影响），混用多种协议时按协议拆成几条路由，参数自动补全 | 已实现（M1） |
 | **绑定已有的自定义供应商**：为手工建的供应商指定更新来源，补全缺失参数 | 已实现（M1） |
 | **检查更新**：对比数据源和当前配置，按"新增 / 候选 / 字段更新 / 冲突 / 来源已下架"分组列出差异，勾选后应用；自动识别并保留你手改过的值；每次检查都强制联网获取最新数据，失败时回退缓存并标注数据获取时间；支持字段锁定 | 已实现（M1） |

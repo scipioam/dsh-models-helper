@@ -1,4 +1,6 @@
-# M4 工作区交接 · 待审核
+# M4 工作区交接 · 已完成
+
+> 2026-12-23，用户确认 M4 完成。M5 从 `work/m4` 的 R12 修复提交 [`d214fdf`](https://github.com/scipioam/dsh-models-helper/commit/d214fdfd0ab8420ec8389aaf9f5d23cf188a78e2) 开始，后续交接使用 `work/m5`。下文保留各轮交接时的验证结果和实机核验清单。
 
 基线为 `main@3c5e3971ae32ae7f27fa6200656de5a8e4c2b9f2`。2026-12-21 在 Ubuntu、Node 24.24.0、pnpm 11.21.0 上开发。未重载插件、读写真实 profile、访问真实账户或改动审批。M3.5 继续暂缓，未开展 M5。
 
